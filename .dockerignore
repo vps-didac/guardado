@@ -1,15 +1,5 @@
 .git
 .github
-.gitignore
-.dockerignore
-.gitattributes
+tests
 secrets.env
-secrets.env.example
-deploy.sh
-vps/
-README.md
 __pycache__/
-*.py[cod]
-.venv/
-venv/
-.pytest_cache/
