@@ -1,0 +1,56 @@
+"""Genera las notas de listas/ a partir de las fichas.
+
+Solo toca archivos que llevan la marca de generado: una nota escrita a mano en
+listas/ no se borra ni se pisa.
+"""
+from collections import defaultdict
+
+from .fichas import Almacen, escribir, slug
+
+MARCA = "<!-- generado por guardado: no editar, se rehace solo -->"
+
+
+def _linea(f: dict) -> str:
+    titulo = f["titulo"].replace("[", "(").replace("]", ")").replace("|", "-")
+    extra = f" · {f['recomendado_por']}" if f["recomendado_por"] else ""
+    return f"- [[fichas/{f['id']}|{titulo}]]{extra} ({f['guardado']})"
+
+
+def construir(fichas: list[dict]) -> dict[str, list[dict]]:
+    listas = defaultdict(list)
+    for f in fichas:
+        if f["estado"] in ("pendiente", "en curso"):
+            listas[f"Pendientes - {slug(f['tipo'])}"].append(f)
+        if f["estado"] == "recuerdo":
+            listas["Recuerdos"].append(f)
+        if f["estado"] == "hecho":
+            listas[f"Hecho - {slug(f['tipo'])}"].append(f)
+        if f["recomendado_por"]:
+            listas[f"Recomendado por {slug(f['recomendado_por'])}"].append(f)
+        if not f["procesado"]:
+            listas["Sin procesar"].append(f)
+    return listas
+
+
+def _es_generada(ruta) -> bool:
+    try:
+        return MARCA in ruta.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def regenerar(almacen: Almacen) -> None:
+    carpeta = almacen.raiz / "listas"
+    carpeta.mkdir(exist_ok=True)
+    with almacen.cerrojo:
+        listas = construir(almacen.todas())
+        textos = {f"{nombre}.md": "\n".join([MARCA, f"# {nombre}", "", *map(_linea, fichas), ""])
+                  for nombre, fichas in listas.items()}
+        for nombre, texto in textos.items():
+            ruta = carpeta / nombre
+            if ruta.exists() and (not _es_generada(ruta) or ruta.read_text(encoding="utf-8") == texto):
+                continue
+            escribir(ruta, texto)
+        for ruta in carpeta.glob("*.md"):
+            if ruta.name not in textos and _es_generada(ruta):
+                ruta.unlink()

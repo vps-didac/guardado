@@ -1,121 +1,112 @@
-# plantilla-vps
+# guardado
 
-Plantilla para proyectos que viven en el VPS: cada push a `main` pasa los tests y,
-si están en verde, se despliega solo. Pulsa **Use this template** y sigue los cinco
-pasos de abajo.
-
-Lo que trae:
+Cosas para ver, leer, escuchar o recordar. Se mandan desde un Atajo del iPhone o
+hablando con Claude, y cada una queda en un `.md`.
 
 ```
-.github/workflows/deploy.yml   # tests + Tailscale + SSH al VPS. No hay que tocarlo.
-deploy.sh                      # cómo se levanta ESTE proyecto. Lo ejecuta el VPS.
-Dockerfile                     # dependencias primero, para que el rebuild sea rápido
-docker-compose.yml             # esqueleto del servicio
-app.py                         # servicio de ejemplo con /healthz: bórralo
-secrets.env.example            # plantilla del archivo de secretos del VPS
-vps/dispatcher.sh              # el /home/ubuntu/bin/deploy.sh del VPS (ver abajo)
+iPhone: Atajo ──┐  Cloudflare Access   ┌──────────┐
+                ├──► túnel ──► :8790 ──► guardado │──► apps/datos/guardado ⇄ Syncthing ⇄ PC
+Claude ─────────┘                      └──────────┘      fichas/ imagenes/ listas/
 ```
 
-## Estrenar un proyecto
+## Qué mirar al revisar
 
-**1. Crea el repo** desde esta plantilla. Tiene que ser **público**: la organización
-está en plan Free y los secretos de organización solo los leen repos públicos. No
-escribas credenciales en el código; para eso está `secrets.env`.
+| Archivo | Qué hace |
+|---|---|
+| `guardado/fichas.py` | Leer, escribir y buscar fichas |
+| `guardado/listas.py` | Genera `listas/` (solo pisa lo que generó él) |
+| `guardado/acciones.py` | Guardar: duplicados, título, imagen |
+| `guardado/app.py` | Herramientas de Claude (`/mcp`) y API del Atajo (`/api`) |
+| `guardado/acceso.py` | Comprueba la firma de Cloudflare Access en cada petición |
+| `guardado/enlaces.py` | Título y descripción de un enlace, sin poder llegar a la red del VPS |
+| `guardado/imagenes.py` | Reduce la imagen y le quita los metadatos (GPS) |
 
-**2. Ajusta tres cosas** y empuja a `main`:
+El contenedor solo monta `apps/datos/guardado`. Sin configurar Access responde 401
+a todo salvo `/healthz`.
 
-- `docker-compose.yml`: el `container_name` (vale el nombre del repo) y lo que necesite
-  el servicio.
-- `deploy.sh`: la variable `HEALTH_URL`, o vacíala si el proyecto no expone HTTP.
-- `.github/workflows/deploy.yml`: el paso del healthcheck y, si hay tests, el hueco
-  que ya está comentado.
+## Una ficha
 
-**3. Clónalo en el VPS**, en `apps/projects/` y con el nombre exacto del repositorio:
-es así como lo encuentra el despachador.
+```
+---
+tipo: película
+estado: pendiente        # pendiente, en curso, hecho, recuerdo
+guardado: '2026-12-25'
+procesado: false         # true cuando Claude la ha completado
+recomendado_por: Chemi
+---
+# La llegada
+
+Me la recomendó hablando de lingüística.
+```
+
+Se pueden editar a mano en Obsidian. Las listas se rehacen solas en menos de un minuto.
+
+## Puesta en marcha (una vez)
+
+### 1. VPS
 
 ```bash
 cd /home/ubuntu/apps/projects
-git clone https://github.com/vps-didac/<nombre-del-repo>.git
-cd <nombre-del-repo>
-cp secrets.env.example secrets.env && chmod 600 secrets.env   # aunque quede vacío
+git clone https://github.com/vps-didac/guardado.git
+cd guardado
+cp secrets.env.example secrets.env && chmod 600 secrets.env
+./deploy.sh        # arranca cerrado: falta Access
 ```
 
-**4. Pruébalo a mano** antes de fiarte de Actions:
+### 2. Cloudflare
+
+1. **Zero Trust → Access → Service auth → Service tokens**: crea `atajo-iphone`.
+   Guarda el *Client ID* y el *Client Secret* (el secreto solo se ve una vez).
+2. **Access → Applications → Self-hosted**, dominio `guardado.thehashcode.org`,
+   con dos políticas:
+   - *Allow*: tu correo.
+   - *Service Auth*: el token `atajo-iphone`.
+3. En esa aplicación, **Advanced settings → Managed OAuth**: actívalo y permite
+   `https://claude.ai/api/mcp/auth_callback` y
+   `https://claude.com/api/mcp/auth_callback`.
+4. Copia la etiqueta **AUD** de la aplicación.
+5. En el túnel `oracle-dlab`, añade `guardado.thehashcode.org` → `http://localhost:8790`.
+   Hazlo después de crear la aplicación.
+6. Rellena `secrets.env` en el VPS y ejecuta `./deploy.sh`.
+
+### 3. Claude
+
+En claude.ai → Ajustes → Conectores → añadir conector personalizado:
+`https://guardado.thehashcode.org/mcp`. Inicia sesión con tu correo. Queda también
+en el móvil.
+
+### 4. iPhone
+
+Ver [ATAJO.md](ATAJO.md).
+
+### 5. Syncthing
+
+En el `docker-compose.yml` de Syncthing (`apps/infra/syncthing`) añade el volumen
+y ejecuta `docker compose up -d`:
+
+```
+- /home/ubuntu/apps/datos/guardado:/guardado
+```
+
+En `http://oracle:8384` añade la carpeta `/guardado`, compártela con el PC y ábrela
+allí en Obsidian como otra bóveda.
+
+## Uso con Claude
+
+- «Apunta que Chemi me recomienda La llegada.»
+- «¿Qué pelis tengo pendientes?»
+- «Ya he visto Dune.»
+- «Busca el meme del gato de las reuniones.»
+- «Procesa lo nuevo»: completa título, tipo, etiquetas y describe las imágenes.
+
+## Límites
+
+- El conector de Claude no puede subir imágenes: van por el Atajo.
+- La copia fuera de Oracle sigue pendiente; `apps/datos/guardado` debe entrar en ella.
+- Muchas webs (Instagram, TikTok) no dejan leer el título: conviene añadir una nota.
+
+## Tests
 
 ```bash
-./deploy.sh
+pip install -r requirements-dev.txt && python -m pytest -q
 ```
-
-**5. Empuja algo a `main`** y mira la pestaña Actions. A partir de ahí, solo.
-
-## Cómo funciona
-
-```
-push a main
-  └─ job test: construye la imagen, la arranca y comprueba el healthcheck
-      └─ job deploy: entra en el tailnet (tag:ci) y hace
-           ssh -p 2222 $VPS_USER@$VPS_HOST "<nombre-del-repo>"
-            └─ la clave tiene comando forzado: no da shell, solo acepta ese nombre
-                └─ /home/ubuntu/bin/deploy.sh: git reset --hard origin/main
-                    └─ ./deploy.sh del repo: compose up --build + healthcheck
-```
-
-El despachador actualiza el código **antes** de ejecutar el `deploy.sh` del repo, así
-que el script que corre siempre es el recién traído. Y como el `deploy.sh` de cada
-proyecto decide cómo se levanta, cambiar el despliegue es un commit, no entrar al VPS.
-
-Secretos (de organización, visibilidad "Public repositories", ya configurados):
-
-| Secreto | Para qué |
-|---|---|
-| `TS_OAUTH_CLIENT_ID` / `TS_OAUTH_SECRET` | Cliente OAuth de Tailscale con `tag:ci` |
-| `VPS_HOST` / `VPS_USER` | Destino del SSH |
-| `VPS_SSH_KEY` | Clave privada del deploy, con comando forzado en el VPS |
-| `VPS_KNOWN_HOSTS` | Huella del host, para no desactivar la verificación |
-
-## Puesta a punto del VPS (una sola vez, no por proyecto)
-
-`vps/dispatcher.sh` es la versión que espera esta plantilla: igual que la que ya hay,
-pero ejecutando el `deploy.sh` del repo cuando existe. Instalarla:
-
-```bash
-install -m 755 vps/dispatcher.sh /home/ubuntu/bin/deploy.sh
-```
-
-Y la clave de CI tiene que apuntar ahí. Si en `~/.ssh/authorized_keys` hay una entrada
-con una ruta concreta en vez del despachador, el repo que la use desplegará siempre ese
-proyecto, pase el nombre que pase:
-
-```
-# mal: ignora el nombre del repo
-command="bash /home/ubuntu/apps/lab-ai/mcp-server/deploy.sh" ... ssh-ed25519 AAAA...
-
-# bien: enruta por nombre
-from="100.64.0.0/10",command="/home/ubuntu/bin/deploy.sh",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA...
-```
-
-## Cosas que duelen una vez
-
-- **El archivo de secretos no puede llamarse `.env`.** Si el compose monta el directorio
-  dentro del contenedor, hay librerías (pydantic-settings, y por tanto fastmcp) que
-  auto-parsean cualquier `.env` del directorio de trabajo. Y si el contenedor corre con
-  `user:` distinto del dueño del archivo, un `.env` con permisos 600 lo mata al arrancar.
-- **Fija las versiones con `==`.** Cada despliegue reconstruye la imagen: con rangos
-  abiertos, el servicio cambia de versión el día menos pensado y sin avisar.
-- **El contenedor corre como uid 1000 si lo pides, pero el usuario del VPS es el 1001.**
-  Cuidado al montar volúmenes y escribir en ellos.
-- **`docker compose up -d --build` vale para todo.** Si solo cambió código, reutiliza las
-  capas y reinicia en segundos; si cambiaron las dependencias, reconstruye.
-
-## Diagnóstico
-
-| Síntoma en Actions | Causa probable |
-|---|---|
-| `no está habilitado en el VPS` | Falta el clon en `/home/ubuntu/apps/projects/<nombre>` |
-| `deploy.sh: No such file or directory` | La clave apunta a una ruta fija en vez del despachador |
-| `env file ... not found` | Falta `secrets.env` junto al `docker-compose.yml` |
-| El paso de Tailscale falla | El cliente OAuth no tiene permiso sobre `tag:ci` en la ACL |
-| `Host key verification failed` | `VPS_KNOWN_HOSTS` no cubre el 2222 (`ssh-keyscan -p 2222 <host>`) |
-| `Permission denied (publickey)` | La pública de `VPS_SSH_KEY` no está en `authorized_keys` |
-
-El historial de despliegues del VPS está en `~/deploy.log`.

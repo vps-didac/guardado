@@ -1,0 +1,168 @@
+import io
+import time
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from PIL import Image
+from starlette.testclient import TestClient
+
+from guardado import acciones, enlaces, listas
+from guardado.acceso import Verificador
+from guardado.app import NUEVA, crear_app
+from guardado.fichas import Almacen, clave_enlace
+
+CLAVE = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def token(**datos):
+    base = {"iss": "https://equipo.cloudflareaccess.com", "aud": "AUD", "exp": time.time() + 60}
+    return jwt.encode({**base, **datos}, CLAVE, algorithm="RS256")
+
+
+ATAJO = {"Cf-Access-Jwt-Assertion": token(common_name="atajo.access")}
+
+
+@pytest.fixture(autouse=True)
+def sin_red(monkeypatch):
+    monkeypatch.setattr(enlaces, "datos", lambda url: ("Título de la web", "Descripción"))
+
+
+@pytest.fixture
+def almacen(tmp_path):
+    return Almacen(tmp_path)
+
+
+@pytest.fixture
+def cliente(almacen):
+    v = Verificador("equipo.cloudflareaccess.com", "AUD", {"yo@example.com"},
+                    {"atajo.access"}, clave=CLAVE.public_key())
+    with TestClient(crear_app(almacen, v, ["testserver"])) as c:
+        yield c
+
+
+def png():
+    b = io.BytesIO()
+    Image.new("RGBA", (3000, 100), (255, 0, 0, 128)).save(b, "PNG")
+    return b.getvalue()
+
+
+def lista(almacen, nombre):
+    return (almacen.raiz / "listas" / f"{nombre}.md").read_text(encoding="utf-8")
+
+
+def test_recomendacion_a_mano(almacen):
+    mensaje, f = acciones.guardar(almacen, titulo="La llegada", tipo="Pelicula",
+                                  recomendado_por="Chemi", nota="lingüística")
+    assert mensaje == "Guardado: La llegada"
+    assert (f["tipo"], f["estado"], f["procesado"]) == ("película", "pendiente", False)
+    assert f["id"] in lista(almacen, "Pendientes - pelicula")
+    assert "La llegada" in lista(almacen, "Recomendado por chemi")
+    assert almacen.buscar("linguistica chemi")[0]["id"] == f["id"]
+
+
+def test_marcar_como_visto_mueve_de_lista(almacen):
+    _, f = acciones.guardar(almacen, titulo="Dune", tipo="libro")
+    almacen.actualizar(f["id"], estado="hecho", tags=["scifi"], procesado=True)
+    listas.regenerar(almacen)
+    assert not (almacen.raiz / "listas" / "Pendientes - libro.md").exists()
+    assert "Dune" in lista(almacen, "Hecho - libro")
+
+
+def test_no_pisa_lo_escrito_a_mano(almacen):
+    _, f = acciones.guardar(almacen, titulo="Dune", tipo="libro", nota="mi nota")
+    ruta = almacen.fichas / f"{f['id']}.md"
+    ruta.write_text(ruta.read_text().replace("tipo: libro", "tipo: libro\npuntuacion: 9"))
+    almacen.actualizar(f["id"], titulo="Dune (Herbert)", anadir_nota="más")
+    texto = ruta.read_text()
+    assert "puntuacion: 9" in texto and "mi nota" in texto and "más" in texto
+    propia = almacen.raiz / "listas" / "Pendientes - pelicula.md"
+    propia.write_text("mi lista a mano")
+    acciones.guardar(almacen, titulo="Heat", tipo="película")
+    assert propia.read_text() == "mi lista a mano"
+
+
+def test_enlace_repetido_no_duplica(almacen):
+    acciones.guardar(almacen, compartido="mira https://youtu.be/abc?si=123")
+    mensaje, f = acciones.guardar(almacen, compartido="https://youtu.be/abc", nota="otra")
+    assert mensaje.startswith("Ya lo tenías") and "otra" in f["cuerpo"]
+    assert len(almacen.todas()) == 1
+    assert clave_enlace("https://twitter.com/a/status/1?s=20") == clave_enlace("https://x.com/a/status/1")
+
+
+def test_ficha_rota_o_id_malicioso(almacen):
+    (almacen.fichas / "rota.md").write_text("---\n: [\n---\n")
+    assert almacen.todas() == []
+    with pytest.raises(KeyError):
+        almacen.leer("../../etc/passwd")
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:8000/", "http://100.105.67.98/",
+                                 "http://192.168.1.1/", "file:///etc/passwd", "http://[::1]/"])
+def test_no_lee_la_red_interna(url):
+    assert not enlaces.es_publico(url)
+
+
+@pytest.mark.parametrize("cabeceras", [
+    {},
+    {"Cf-Access-Jwt-Assertion": "basura"},
+    {"Cf-Access-Jwt-Assertion": token(email="otro@example.com")},
+    {"Cf-Access-Jwt-Assertion": token(common_name="otro.access")},
+    {"Cf-Access-Jwt-Assertion": token(common_name="atajo.access", aud="OTRA")},
+    {"Cf-Access-Jwt-Assertion": token(common_name="atajo.access", exp=time.time() - 60)},
+])
+def test_sin_permiso_no_entra(cliente, cabeceras):
+    for r in (cliente.get("/api/tipos", headers=cabeceras),
+              cliente.post("/api/guardar", json={"titulo": "x"}, headers=cabeceras),
+              cliente.post("/mcp", json={}, headers=cabeceras)):
+        assert r.status_code == 401
+
+
+def test_sin_configurar_no_entra_nadie(almacen):
+    v = Verificador("", "", set(), set())
+    with TestClient(crear_app(almacen, v, ["testserver"])) as c:
+        assert c.get("/healthz").json() == {"ok": True, "configurado": False}
+        assert c.get("/api/tipos", headers=ATAJO).status_code == 401
+
+
+def test_atajo_etiqueta_nueva(cliente):
+    r = cliente.post("/api/guardar", data={"titulo": "Kind of Blue", "tipo": "disco"}, headers=ATAJO)
+    assert r.json()["mensaje"] == "Guardado: Kind of Blue"
+    tipos = cliente.get("/api/tipos", headers=ATAJO).json()["tipos"]
+    assert "disco" in tipos and tipos[-1] == NUEVA
+
+
+def test_atajo_imagen(cliente, almacen):
+    r = cliente.post("/api/guardar", data={"nota": "gato reunión"}, headers=ATAJO,
+                     files={"imagen": ("m.png", png(), "image/png")})
+    assert r.status_code == 200, r.text
+    f = almacen.leer(r.json()["id"])
+    assert f["estado"] == "recuerdo" and f"![[imagenes/{f['imagen']}]]" in f["cuerpo"]
+    assert Image.open(almacen.imagenes / f["imagen"]).size[0] == 1600
+    assert "gato" in lista(almacen, "Recuerdos")
+
+
+def test_atajo_errores(cliente):
+    r = cliente.post("/api/guardar", data={}, headers=ATAJO)
+    assert r.status_code == 400 and "NO guardado" in r.json()["mensaje"]
+    r = cliente.post("/api/guardar", files={"imagen": ("m.png", b"no", "image/png")}, headers=ATAJO)
+    assert r.status_code == 400
+
+
+def rpc(cliente, metodo, params):
+    r = cliente.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": metodo, "params": params},
+                     headers={"Accept": "application/json, text/event-stream",
+                              "MCP-Protocol-Version": "2025-06-18",
+                              "Cf-Access-Jwt-Assertion": token(email="yo@example.com")})
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_claude_por_mcp(cliente, almacen):
+    nombres = {t["name"] for t in rpc(cliente, "tools/list", {})["tools"]}
+    assert nombres == {"guardar", "buscar", "leer", "actualizar", "sin_procesar", "tipos"}
+    r = rpc(cliente, "tools/call", {"name": "guardar", "arguments": {"titulo": "Heat", "tipo": "película"}})
+    assert not r.get("isError")
+    _, f = acciones.guardar(almacen, imagen=png(), nota="meme")
+    r = rpc(cliente, "tools/call", {"name": "leer", "arguments": {"id": f["id"]}})
+    assert [c["type"] for c in r["content"]] == ["text", "image"]

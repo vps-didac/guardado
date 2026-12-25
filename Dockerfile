@@ -4,12 +4,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
-
-# Primero las dependencias: así un cambio en el código no invalida esta capa
-# y el rebuild de cada despliegue tarda segundos.
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+COPY guardado ./guardado
 
-CMD ["python", "app.py"]
+CMD ["python", "-m", "guardado.app"]

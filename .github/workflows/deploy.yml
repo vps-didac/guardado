@@ -16,35 +16,32 @@ permissions:
 
 jobs:
   test:
-    name: La imagen construye y el servicio arranca
+    name: Tests y arranque
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      # Aquí es donde van los tests del proyecto, si los tiene. Por ejemplo:
-      #   - uses: actions/setup-python@v7
-      #     with: { python-version: "3.11", cache: pip }
-      #   - run: pip install -r requirements-dev.txt
-      #   - run: python -m pytest -q
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.11", cache: pip }
 
-      - name: Construir y arrancar
-        run: |
-          docker build -t ci-imagen:test .
-          docker run -d --name ci-contenedor --network host ci-imagen:test
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
 
-      - name: Responde al healthcheck
+      - name: Arranca y sin Access no entra nadie
+        env:
+          GUARDADO_DATOS: ${{ runner.temp }}/datos-ci
         run: |
-          for i in $(seq 1 30); do
-            code="$(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:8000/healthz || true)"
-            if [ "$code" != "000" ]; then
-              echo "El servicio responde (HTTP $code)"
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "::error::El servicio no respondió en 30 s"
-          docker logs ci-contenedor
-          exit 1
+          cp secrets.env.example secrets.env
+          mkdir -p "$GUARDADO_DATOS"
+          export GUARDADO_UID="$(id -u)"
+          docker compose up -d --build --wait --wait-timeout 120
+          curl -fsS http://127.0.0.1:8790/healthz
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8790/api/tipos)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8790/mcp)" = 401
+
+      - name: Logs si algo falla
+        if: failure()
+        run: docker compose logs
 
   deploy:
     name: Desplegar en el VPS

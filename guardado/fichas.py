@@ -1,0 +1,231 @@
+"""Las fichas: un .md por cosa guardada, con cabecera YAML.
+
+Todo lo que sabe leer y escribir la carpeta está aquí. Los .md son la única
+fuente de verdad: se pueden editar a mano desde Obsidian.
+"""
+import logging
+import os
+import re
+import tempfile
+import threading
+import unicodedata
+from datetime import date, datetime
+from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+import yaml
+
+log = logging.getLogger(__name__)
+
+ESTADOS = ("pendiente", "en curso", "hecho", "recuerdo")
+TIPOS_BASE = ("película", "serie", "libro", "música", "vídeo", "artículo", "meme")
+SIN_TIPO = "sin clasificar"
+_CAMPOS = ("tipo", "estado", "guardado", "enlace", "recomendado_por", "tags", "procesado", "imagen")
+_ID_VALIDO = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9-]+$")
+
+
+def normaliza(texto: str) -> str:
+    """Minúsculas y sin acentos, para comparar y buscar."""
+    partes = unicodedata.normalize("NFKD", str(texto).casefold())
+    return "".join(c for c in partes if not unicodedata.combining(c))
+
+
+def slug(texto: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", normaliza(texto)).strip("-")
+    return s[:50].strip("-") or "sin-titulo"
+
+
+def _una_linea(texto) -> str:
+    return " ".join(str(texto or "").split())
+
+
+def clave_enlace(url: str) -> str:
+    """Forma canónica de un enlace para detectar duplicados."""
+    p = urlsplit(url.strip())
+    host = p.netloc.lower().removeprefix("www.")
+    basura = ("utm_", "fbclid", "gclid", "igsh", "si")
+    query = [(k, v) for k, v in parse_qsl(p.query)
+             if not (k.startswith("utm_") or k in basura[1:])]
+    if host in ("x.com", "twitter.com"):
+        host, query = "x.com", []
+    return urlunsplit(("https", host, p.path.rstrip("/"), urlencode(sorted(query)), ""))
+
+
+def escribir(ruta: Path, contenido: str) -> None:
+    """Escritura atómica: Syncthing nunca ve un archivo a medias."""
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=ruta.parent, prefix=".tmp-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(contenido)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, ruta)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+class Almacen:
+    def __init__(self, raiz: Path):
+        self.raiz = Path(raiz)
+        self.fichas = self.raiz / "fichas"
+        self.imagenes = self.raiz / "imagenes"
+        self.fichas.mkdir(parents=True, exist_ok=True)
+        self.imagenes.mkdir(parents=True, exist_ok=True)
+        self.cerrojo = threading.RLock()
+
+    # ---------------------------------------------------------------- lectura
+
+    def _leer_archivo(self, ruta: Path) -> dict | None:
+        try:
+            texto = ruta.read_text(encoding="utf-8").replace("\r\n", "\n")
+            m = re.match(r"\A---\n(.*?)\n---\n?(.*)\Z", texto, re.S)
+            if not m:
+                return None
+            meta = yaml.safe_load(m.group(1)) or {}
+            if not isinstance(meta, dict):
+                return None
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+            log.warning("No puedo leer %s: %s", ruta.name, e)
+            return None
+        for k, v in meta.items():
+            if isinstance(v, (date, datetime)):
+                meta[k] = v.isoformat()
+        cuerpo = m.group(2)
+        h1 = re.search(r"^# (.+)$", cuerpo, re.M)
+        tags = meta.get("tags") or []
+        if not isinstance(tags, list):
+            tags = [tags]
+        return {
+            "id": ruta.stem,
+            "titulo": h1.group(1).strip() if h1 else ruta.stem,
+            "meta": meta,
+            "cuerpo": cuerpo,
+            "tipo": str(meta.get("tipo") or SIN_TIPO),
+            "estado": str(meta.get("estado") or "pendiente"),
+            "guardado": str(meta.get("guardado") or ""),
+            "enlace": str(meta.get("enlace") or ""),
+            "recomendado_por": str(meta.get("recomendado_por") or ""),
+            "tags": [str(t) for t in tags],
+            "procesado": bool(meta.get("procesado")),
+            "imagen": str(meta.get("imagen") or ""),
+        }
+
+    def todas(self) -> list[dict]:
+        rutas = (p for p in self.fichas.glob("*.md")
+                 if not p.name.startswith(".") and ".sync-conflict-" not in p.name)
+        fichas = [f for f in map(self._leer_archivo, rutas) if f]
+        return sorted(fichas, key=lambda f: (f["guardado"], f["id"]), reverse=True)
+
+    def leer(self, id_: str) -> dict:
+        if not _ID_VALIDO.match(id_):
+            raise KeyError(id_)
+        ficha = self._leer_archivo(self.fichas / f"{id_}.md")
+        if not ficha:
+            raise KeyError(id_)
+        return ficha
+
+    def por_enlace(self, url: str) -> dict | None:
+        clave = clave_enlace(url)
+        return next((f for f in self.todas()
+                     if f["enlace"] and clave_enlace(f["enlace"]) == clave), None)
+
+    def tipos(self) -> list[str]:
+        vistos = {normaliza(t): t for t in TIPOS_BASE}
+        for f in self.todas():
+            if f["tipo"] != SIN_TIPO:
+                vistos.setdefault(normaliza(f["tipo"]), f["tipo"])
+        return list(vistos.values())
+
+    def tipo_canonico(self, tipo: str) -> str:
+        """'Pelicula' -> 'película'; un tipo nuevo se guarda en minúsculas."""
+        tipo = _una_linea(tipo).lower()[:30]
+        if not tipo:
+            return SIN_TIPO
+        return next((t for t in self.tipos() if normaliza(t) == normaliza(tipo)), tipo)
+
+    def buscar(self, texto="", tipo="", estado="", limite=20) -> list[dict]:
+        palabras = normaliza(texto).split()
+        resultados = []
+        for f in self.todas():
+            if tipo and normaliza(f["tipo"]) != normaliza(tipo):
+                continue
+            if estado and f["estado"] != estado:
+                continue
+            titulo = normaliza(f["titulo"])
+            todo = " ".join([titulo, normaliza(f["cuerpo"]), normaliza(f["tipo"]),
+                             normaliza(f["recomendado_por"]), normaliza(f["enlace"]),
+                             *map(normaliza, f["tags"])])
+            if all(p in todo for p in palabras):
+                resultados.append((sum(p in titulo for p in palabras), f))
+        resultados.sort(key=lambda r: r[0], reverse=True)   # estable: ya van por fecha
+        return [f for _, f in resultados[:limite]]
+
+    # --------------------------------------------------------------- escritura
+
+    def _volcar(self, id_: str, meta: dict, cuerpo: str) -> None:
+        ordenado = {k: meta[k] for k in _CAMPOS if k in meta}
+        ordenado.update({k: v for k, v in meta.items() if k not in ordenado})
+        cabecera = yaml.safe_dump(ordenado, allow_unicode=True, sort_keys=False,
+                                  default_flow_style=False, width=1000)
+        escribir(self.fichas / f"{id_}.md", f"---\n{cabecera}---\n{cuerpo.rstrip()}\n")
+
+    def crear(self, titulo: str, *, tipo="", estado="", enlace="", recomendado_por="",
+              tags=(), nota="", descripcion="", imagen="", procesado=False) -> dict:
+        titulo = _una_linea(titulo)[:200] or "Sin título"
+        with self.cerrojo:
+            tipo = self.tipo_canonico(tipo)
+            if estado not in ESTADOS:
+                estado = "recuerdo" if tipo == "meme" or imagen else "pendiente"
+            hoy = date.today().isoformat()
+            base = id_ = f"{hoy}-{slug(titulo)}"
+            n = 2
+            while (self.fichas / f"{id_}.md").exists():
+                id_, n = f"{base}-{n}", n + 1
+            meta = {"tipo": tipo, "estado": estado, "guardado": hoy, "procesado": procesado}
+            if enlace:
+                meta["enlace"] = enlace
+            if recomendado_por:
+                meta["recomendado_por"] = _una_linea(recomendado_por)
+            if tags:
+                meta["tags"] = [_una_linea(t) for t in tags]
+            if imagen:
+                meta["imagen"] = imagen
+            partes = [f"# {titulo}"]
+            if imagen:
+                partes.append(f"![[imagenes/{imagen}]]")
+            if nota.strip():
+                partes.append(nota.strip())
+            if descripcion.strip():
+                partes.append(f"> {_una_linea(descripcion)}")
+            self._volcar(id_, meta, "\n\n".join(partes))
+        return self.leer(id_)
+
+    def actualizar(self, id_: str, *, titulo="", tipo="", estado="", recomendado_por="",
+                   tags=None, anadir_nota="", procesado=None) -> dict:
+        """Cambia solo lo que se pasa. Nunca borra texto ni campos escritos a mano."""
+        if estado and estado not in ESTADOS:
+            raise ValueError(f"estado debe ser uno de: {', '.join(ESTADOS)}")
+        with self.cerrojo:
+            f = self.leer(id_)
+            meta, cuerpo = f["meta"], f["cuerpo"]
+            if tipo:
+                meta["tipo"] = self.tipo_canonico(tipo)
+            if estado:
+                meta["estado"] = estado
+            if recomendado_por:
+                meta["recomendado_por"] = _una_linea(recomendado_por)
+            if tags is not None:
+                meta["tags"] = list(dict.fromkeys([*f["tags"], *map(_una_linea, tags)]))
+            if procesado is not None:
+                meta["procesado"] = procesado
+            if titulo:
+                linea = f"# {_una_linea(titulo)[:200]}"
+                if re.search(r"^# .+$", cuerpo, re.M):
+                    cuerpo = re.sub(r"^# .+$", lambda _: linea, cuerpo, count=1, flags=re.M)
+                else:
+                    cuerpo = f"{linea}\n\n{cuerpo}"
+            if anadir_nota.strip():
+                cuerpo = f"{cuerpo.rstrip()}\n\n{anadir_nota.strip()}"
+            self._volcar(id_, meta, cuerpo)
+        return self.leer(id_)
