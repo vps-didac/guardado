@@ -61,6 +61,13 @@ def test_recomendacion_a_mano(almacen):
     assert almacen.buscar("linguistica chemi")[0]["id"] == f["id"]
 
 
+def test_enlaces_con_prefijo_de_la_boveda(tmp_path):
+    a = Almacen(tmp_path, "Guardado")
+    _, f = acciones.guardar(a, imagen=png(), nota="gato")
+    assert f"![[Guardado/imagenes/{f['imagen']}]]" in f["cuerpo"]
+    assert f"[[Guardado/fichas/{f['id']}|" in lista(a, "Recuerdos")
+
+
 def test_marcar_como_visto_mueve_de_lista(almacen):
     _, f = acciones.guardar(almacen, titulo="Dune", tipo="libro")
     almacen.actualizar(f["id"], estado="hecho", tags=["scifi"], procesado=True)

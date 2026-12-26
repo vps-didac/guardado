@@ -172,7 +172,8 @@ def _lista(nombre: str) -> set[str]:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-    almacen = Almacen(Path(os.environ.get("DATOS", "/datos")))
+    almacen = Almacen(Path(os.environ.get("DATOS", "/datos")),
+                      os.environ.get("PREFIJO_ENLACES", ""))
     verificador = Verificador(os.environ.get("ACCESS_TEAM_DOMAIN", "").strip(),
                               os.environ.get("ACCESS_AUD", "").strip(),
                               _lista("ACCESS_EMAILS"), _lista("ACCESS_SERVICE_IDS"))
