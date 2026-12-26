@@ -22,8 +22,8 @@ def _linea(f: dict, prefijo: str) -> str:
 def construir(fichas: list[dict]) -> dict[str, list[dict]]:
     listas = defaultdict(list)
     for f in fichas:
-        if f["tipo"] in ("nota", "idea"):
-            listas["Notas" if f["tipo"] == "nota" else "Ideas"].append(f)
+        if f["tipo"] in ("nota", "idea", "lectura"):
+            listas[{"nota": "Notas", "idea": "Ideas", "lectura": "Lecturas"}[f["tipo"]]].append(f)
         elif f["estado"] in ("pendiente", "en curso"):
             listas[f"Pendientes - {slug(f['tipo'])}"].append(f)
         elif f["estado"] == "recuerdo":

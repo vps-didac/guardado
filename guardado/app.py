@@ -3,6 +3,8 @@ import asyncio
 import contextlib
 import logging
 import os
+import tempfile
+import zlib
 from pathlib import Path
 
 import uvicorn
@@ -10,9 +12,9 @@ from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse
 
-from . import acciones, listas
+from . import acciones, kobo, listas
 from .acceso import SoloAccess, Verificador
 from .fichas import Almacen
 from .reglas import REGLAS
@@ -20,6 +22,9 @@ from .reglas import REGLAS
 log = logging.getLogger("guardado")
 MAX_SUBIDA = 15 * 1024 * 1024
 NUEVA = "Nueva etiqueta…"
+# KoboReader.sqlite llega comprimido (Cloudflare corta en 100 MB).
+MAX_KOBO = 95 * 1024 * 1024
+MAX_KOBO_ABIERTO = 500 * 1024 * 1024
 
 INSTRUCCIONES = f"""El «alijo»: colección personal de la persona, su segundo cerebro: cosas para
 ver, leer, escuchar o recordar, frases, ideas y reflexiones.
@@ -48,7 +53,7 @@ def crear_mcp(almacen: Almacen) -> MCPServer:
     def guardar(titulo: str = "", tipo: str = "", nota: str = "", enlace: str = "",
                 recomendado_por: str = "", tags: list[str] | None = None,
                 estado: str = "", dudoso: bool = False) -> str:
-        """Guarda algo nuevo. tipo: película, serie, libro, música, vídeo, artículo, meme, idea, nota u otro.
+        """Guarda algo nuevo. tipo: película, serie, libro, música, vídeo, artículo, meme, idea, nota, lectura u otro.
         estado: pendiente (por defecto), en curso, hecho o recuerdo.
         dudoso=true si no está claro qué es: queda en la bandeja para revisarlo."""
         mensaje, ficha = acciones.guardar(
@@ -151,6 +156,42 @@ def crear_app(almacen: Almacen, verificador: Verificador, hosts: list[str]):
         except ValueError as e:
             return error(str(e))
         return JSONResponse({"mensaje": mensaje, "id": ficha["id"]})
+
+    @mcp.custom_route("/kobo", methods=["GET"])
+    async def pagina_kobo(_: Request):
+        return HTMLResponse(kobo.PAGINA)
+
+    @mcp.custom_route("/api/kobo", methods=["POST"])
+    async def api_kobo(request: Request):
+        def error(texto, codigo=400):
+            return JSONResponse({"mensaje": f"NO importado: {texto}"}, codigo)
+
+        # Exigir este tipo impide que otra web envíe el formulario con tu sesión.
+        if request.headers.get("content-type") != "application/gzip":
+            return error("sube el archivo desde la página /kobo", 415)
+        with tempfile.TemporaryDirectory() as carpeta:
+            ruta = Path(carpeta) / "kobo.sqlite"
+            gz = zlib.decompressobj(wbits=31)
+            recibido = escrito = 0
+            try:
+                with ruta.open("wb") as f:
+                    async for trozo in request.stream():
+                        recibido += len(trozo)
+                        while trozo:
+                            datos = gz.decompress(trozo, 1024 * 1024)
+                            escrito += len(datos)
+                            if recibido > MAX_KOBO or escrito > MAX_KOBO_ABIERTO:
+                                return error("es demasiado grande", 413)
+                            f.write(datos)
+                            trozo = gz.unconsumed_tail
+                if not gz.eof:
+                    return error("el archivo ha llegado incompleto")
+                mensaje = await run_in_threadpool(kobo.importar, almacen, ruta)
+            except zlib.error:
+                return error("el archivo ha llegado dañado")
+            except ValueError as e:
+                return error(str(e))
+        return JSONResponse({"mensaje": mensaje})
 
     app = mcp.streamable_http_app(
         stateless_http=True, json_response=True,

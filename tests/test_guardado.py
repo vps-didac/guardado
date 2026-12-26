@@ -1,5 +1,8 @@
+import gzip
 import io
+import sqlite3
 import time
+from contextlib import closing
 
 import jwt
 import pytest
@@ -202,3 +205,61 @@ def test_anotar_por_mcp(cliente, almacen):
             {"nota": "Chistes", "texto": "uno", "contexto": "cena"}})
     assert not r.get("isError")
     assert almacen.nota_por_titulo("chistes")
+
+
+def base_kobo(ruta, marcas):
+    ruta.unlink(missing_ok=True)
+    with closing(sqlite3.connect(ruta)) as db, db:
+        db.executescript("""
+            CREATE TABLE content (ContentID TEXT, Title TEXT, Attribution TEXT, VolumeIndex INT);
+            CREATE TABLE Bookmark (BookmarkID TEXT, VolumeID TEXT, ContentID TEXT, Text TEXT,
+                Annotation TEXT, DateCreated TEXT, ChapterProgress REAL, Hidden BOOL);
+            INSERT INTO content VALUES ('libro-1', 'Momo', 'Michael Ende', -1);
+            INSERT INTO content VALUES ('libro-1!a.xhtml', 'a.xhtml', NULL, 0);
+            INSERT INTO content VALUES ('libro-1!a.xhtml-1', 'La ciudad', NULL, 0);
+        """)
+        db.executemany("INSERT INTO Bookmark VALUES (?, 'libro-1', 'libro-1!a.xhtml', ?, ?, "
+                       "'2026-12-26', ?, 'false')", marcas)
+    return ruta
+
+
+def subir(cliente, datos, **cabeceras):
+    return cliente.post("/api/kobo", content=datos,
+                        headers={**ATAJO, "Content-Type": "application/gzip", **cabeceras})
+
+
+def test_kobo(cliente, almacen, tmp_path):
+    marcas = [("b", "Segunda ${boom}", None, 0.5), ("a", "Primera\nfrase", "me gusta", 0.1),
+              ("dogear", None, None, 0.9)]
+    ruta = base_kobo(tmp_path / "k.sqlite", marcas)
+    r = subir(cliente, gzip.compress(ruta.read_bytes()))
+    assert r.status_code == 200, r.text
+    assert r.json()["mensaje"].startswith("2 subrayados nuevos")
+    [f] = almacen.todas()
+    assert (f["titulo"], f["tipo"], f["meta"]["autor"]) == ("Momo", "lectura", "Michael Ende")
+    assert ("## La ciudad\n\n- Primera frase ^kobo-a\n  - _me gusta_\n"
+            "- Segunda $ {boom} ^kobo-b") in f["cuerpo"]
+    assert "Momo" in lista(almacen, "Lecturas")
+
+    # Repetir no duplica, ni resucita lo borrado a mano.
+    fichero = almacen.fichas / f"{f['id']}.md"
+    fichero.write_text(fichero.read_text().replace("- Segunda $ {boom} ^kobo-b", "mío"))
+    assert subir(cliente, gzip.compress(ruta.read_bytes())).json()["mensaje"] == "No hay subrayados nuevos."
+
+    # Lo nuevo y las notas puestas después se añaden al mismo libro, sin repetir capítulo.
+    base_kobo(ruta, [("a", "Primera frase", "otra idea", 0.1), ("c", "Tercera", None, 0.7)])
+    subir(cliente, gzip.compress(ruta.read_bytes()))
+    [f] = almacen.todas()
+    assert "mío\n\n- Tercera ^kobo-c" in f["cuerpo"] and "[[#^kobo-a]]: _otra idea_" in f["cuerpo"]
+    assert f["cuerpo"].count("## La ciudad") == 1 and "Segunda" not in f["cuerpo"]
+
+
+def test_kobo_errores(cliente, almacen):
+    assert subir(cliente, gzip.compress(b"no soy una base")).status_code == 400
+    assert subir(cliente, b"basura").status_code == 400
+    assert subir(cliente, gzip.compress(b"x")[:-4]).status_code == 400
+    assert subir(cliente, b"x", **{"Content-Type": "text/plain"}).status_code == 415
+    assert cliente.post("/api/kobo", content=b"x").status_code == 401
+    assert cliente.get("/kobo").status_code == 401
+    assert "KoboReader.sqlite" in cliente.get("/kobo", headers=ATAJO).text
+    assert almacen.todas() == []

@@ -18,7 +18,7 @@ import yaml
 log = logging.getLogger(__name__)
 
 ESTADOS = ("pendiente", "en curso", "hecho", "recuerdo")
-TIPOS_BASE = ("película", "serie", "libro", "música", "vídeo", "artículo", "meme", "idea", "nota")
+TIPOS_BASE = ("película", "serie", "libro", "música", "vídeo", "artículo", "meme", "idea", "nota", "lectura")
 SIN_TIPO = "sin clasificar"
 _CAMPOS = ("tipo", "estado", "guardado", "enlace", "recomendado_por", "tags", "procesado", "imagen")
 _ID_VALIDO = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9-]+$")

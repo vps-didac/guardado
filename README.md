@@ -16,6 +16,7 @@ Claude ─────────┘                      └──────
 | `guardado/fichas.py` | Leer, escribir y buscar fichas |
 | `guardado/listas.py` | Genera `listas/` (solo pisa lo que generó él) |
 | `guardado/acciones.py` | Guardar: duplicados, título, imagen |
+| `guardado/kobo.py` | Importa los subrayados del Kobo y sirve la página `/kobo` |
 | `guardado/app.py` | Herramientas de Claude (`/mcp`) y API del Atajo (`/api`) |
 | `guardado/acceso.py` | Comprueba la firma de Cloudflare Access en cada petición |
 | `guardado/enlaces.py` | Título y descripción de un enlace, sin poder llegar a la red del VPS |
@@ -97,6 +98,15 @@ sin configurar nada.
 - «Idea: un panel para el VPS.»
 - «Busca el meme del gato de las reuniones.»
 - «Procesa lo nuevo»: completa título, tipo, etiquetas y describe las imágenes.
+
+## Subrayados del Kobo
+
+En el PC, abre `https://guardado.thehashcode.org/kobo`, conecta el Kobo por USB y
+elige `.kobo/KoboReader.sqlite`. Cada libro tiene una ficha en `fichas/` (lista
+"Lecturas") y cada subida añade solo lo nuevo. Lo ya importado se apunta en
+`Alijo/.kobo.json`, así que lo que borres en Obsidian no vuelve.
+
+Del archivo solo se leen los subrayados y los títulos; se borra al terminar.
 
 ## Límites
 
