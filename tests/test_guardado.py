@@ -167,9 +167,38 @@ def rpc(cliente, metodo, params):
 
 def test_claude_por_mcp(cliente, almacen):
     nombres = {t["name"] for t in rpc(cliente, "tools/list", {})["tools"]}
-    assert nombres == {"guardar", "buscar", "leer", "actualizar", "sin_procesar", "tipos"}
+    assert nombres == {"anotar", "guardar", "buscar", "leer", "actualizar", "sin_procesar", "tipos"}
     r = rpc(cliente, "tools/call", {"name": "guardar", "arguments": {"titulo": "Heat", "tipo": "película"}})
     assert not r.get("isError")
     _, f = acciones.guardar(almacen, imagen=png(), nota="meme")
     r = rpc(cliente, "tools/call", {"name": "leer", "arguments": {"id": f["id"]}})
     assert [c["type"] for c in r["content"]] == ["text", "image"]
+
+
+def test_nota_que_crece(almacen):
+    f, nueva = almacen.anotar("Frases de cuñao", "eso lo arreglo yo", "en el bar")
+    assert nueva and (f["tipo"], f["estado"], f["procesado"]) == ("nota", "recuerdo", True)
+    g, _ = almacen.anotar("frases de cunao", "con dos cañas")
+    assert g["id"] == f["id"]
+    lineas = [l for l in g["cuerpo"].splitlines() if l.startswith("- ")]
+    assert len(lineas) == 2 and "eso lo arreglo yo — _en el bar_" in lineas[0]
+    assert almacen.anotar("Frases de cuñao", "con dos cañas")[1] is False
+    listas.regenerar(almacen)
+    assert f["id"] in lista(almacen, "Notas")
+    assert not (almacen.raiz / "listas" / "Recuerdos.md").exists()
+    assert almacen.buscar("dos cañas")[0]["id"] == f["id"]
+
+
+def test_ideas_bandeja_y_leeme(almacen):
+    acciones.guardar(almacen, titulo="Panel del VPS", tipo="idea", procesado=True)
+    acciones.guardar(almacen, titulo="Algo raro")
+    assert "Panel del VPS" in lista(almacen, "Ideas")
+    assert "Algo raro" in lista(almacen, "Bandeja")
+    assert "Dónde va cada cosa" in (almacen.raiz / "LEEME.md").read_text(encoding="utf-8")
+
+
+def test_anotar_por_mcp(cliente, almacen):
+    r = rpc(cliente, "tools/call", {"name": "anotar", "arguments":
+            {"nota": "Chistes", "texto": "uno", "contexto": "cena"}})
+    assert not r.get("isError")
+    assert almacen.nota_por_titulo("chistes")

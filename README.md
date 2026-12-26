@@ -41,6 +41,10 @@ Me la recomendó hablando de lingüística.
 
 Se pueden editar a mano en Obsidian. Las listas se rehacen solas en menos de un minuto.
 
+Las reglas de formato y de clasificación están en `guardado/reglas.py`. Claude las
+recibe como instrucciones y se copian a `Alijo/LEEME.md`, para migrar en el futuro
+sin depender de la memoria de nadie.
+
 ## Puesta en marcha (una vez)
 
 ### 1. VPS
@@ -89,6 +93,8 @@ sin configurar nada.
 - «Mete en el alijo que Chemi me recomienda La llegada.»
 - «¿Qué pelis tengo pendientes?»
 - «Ya he visto Dune.»
+- «Guarda la frase "…", se me ha ocurrido cocinando.» (va a la nota que toque)
+- «Idea: un panel para el VPS.»
 - «Busca el meme del gato de las reuniones.»
 - «Procesa lo nuevo»: completa título, tipo, etiquetas y describe las imágenes.
 
