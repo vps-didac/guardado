@@ -79,17 +79,10 @@ en el móvil.
 
 Ver [ATAJO.md](ATAJO.md).
 
-### 5. Obsidian y SilverBullet
+### 5. Obsidian
 
 Las fichas viven en `Guardado/`, dentro de la bóveda, y Syncthing las lleva al PC
 sin configurar nada.
-
-Para que no llenen SilverBullet, añade a las variables de su `docker-compose.yml`
-(`apps/lab-ai/silverbullet`) y ejecuta `docker compose up -d`:
-
-```
-- SB_SPACE_IGNORE=Guardado/
-```
 
 ## Uso con Claude
 
