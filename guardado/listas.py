@@ -6,6 +6,7 @@ listas/ no se borra ni se pisa.
 from collections import defaultdict
 
 from .fichas import Almacen, escribir, slug
+from .reglas import REGLAS
 
 MARCA = "<!-- generado por guardado: no editar, se rehace solo -->"
 
@@ -13,22 +14,26 @@ MARCA = "<!-- generado por guardado: no editar, se rehace solo -->"
 def _linea(f: dict, prefijo: str) -> str:
     titulo = f["titulo"].replace("[", "(").replace("]", ")").replace("|", "-")
     extra = f" · {f['recomendado_por']}" if f["recomendado_por"] else ""
+    if f["tipo"] == "idea" and f["estado"] != "pendiente":
+        extra += f" · {f['estado']}"
     return f"- [[{prefijo}fichas/{f['id']}|{titulo}]]{extra} ({f['guardado']})"
 
 
 def construir(fichas: list[dict]) -> dict[str, list[dict]]:
     listas = defaultdict(list)
     for f in fichas:
-        if f["estado"] in ("pendiente", "en curso"):
+        if f["tipo"] in ("nota", "idea"):
+            listas["Notas" if f["tipo"] == "nota" else "Ideas"].append(f)
+        elif f["estado"] in ("pendiente", "en curso"):
             listas[f"Pendientes - {slug(f['tipo'])}"].append(f)
-        if f["estado"] == "recuerdo":
+        elif f["estado"] == "recuerdo":
             listas["Recuerdos"].append(f)
-        if f["estado"] == "hecho":
+        elif f["estado"] == "hecho":
             listas[f"Hecho - {slug(f['tipo'])}"].append(f)
         if f["recomendado_por"]:
             listas[f"Recomendado por {slug(f['recomendado_por'])}"].append(f)
         if not f["procesado"]:
-            listas["Sin procesar"].append(f)
+            listas["Bandeja"].append(f)
     return listas
 
 
@@ -43,6 +48,10 @@ def regenerar(almacen: Almacen) -> None:
     carpeta = almacen.raiz / "listas"
     carpeta.mkdir(exist_ok=True)
     with almacen.cerrojo:
+        leeme = almacen.raiz / "LEEME.md"
+        texto_leeme = f"{MARCA}\n# Cómo está organizado el alijo\n\n{REGLAS}\n"
+        if not leeme.exists() or (_es_generada(leeme) and leeme.read_text(encoding="utf-8") != texto_leeme):
+            escribir(leeme, texto_leeme)
         listas = construir(almacen.todas())
         textos = {f"{nombre}.md": "\n".join([MARCA, f"# {nombre}", "", *(_linea(f, almacen.prefijo) for f in fichas), ""])
                   for nombre, fichas in listas.items()}

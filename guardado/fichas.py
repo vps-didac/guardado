@@ -18,7 +18,7 @@ import yaml
 log = logging.getLogger(__name__)
 
 ESTADOS = ("pendiente", "en curso", "hecho", "recuerdo")
-TIPOS_BASE = ("película", "serie", "libro", "música", "vídeo", "artículo", "meme")
+TIPOS_BASE = ("película", "serie", "libro", "música", "vídeo", "artículo", "meme", "idea", "nota")
 SIN_TIPO = "sin clasificar"
 _CAMPOS = ("tipo", "estado", "guardado", "enlace", "recomendado_por", "tags", "procesado", "imagen")
 _ID_VALIDO = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9-]+$")
@@ -163,6 +163,11 @@ class Almacen:
         resultados.sort(key=lambda r: r[0], reverse=True)   # estable: ya van por fecha
         return [f for _, f in resultados[:limite]]
 
+    def nota_por_titulo(self, titulo: str) -> dict | None:
+        buscado = normaliza(_una_linea(titulo))
+        return next((f for f in self.todas()
+                     if f["tipo"] == "nota" and normaliza(f["titulo"]) == buscado), None)
+
     # --------------------------------------------------------------- escritura
 
     def _volcar(self, id_: str, meta: dict, cuerpo: str) -> None:
@@ -178,7 +183,7 @@ class Almacen:
         with self.cerrojo:
             tipo = self.tipo_canonico(tipo)
             if estado not in ESTADOS:
-                estado = "recuerdo" if tipo == "meme" or imagen else "pendiente"
+                estado = "recuerdo" if tipo in ("meme", "nota") or imagen else "pendiente"
             hoy = date.today().isoformat()
             base = id_ = f"{hoy}-{slug(titulo)}"
             n = 2
@@ -231,3 +236,22 @@ class Almacen:
                 cuerpo = f"{cuerpo.rstrip()}\n\n{anadir_nota.strip()}"
             self._volcar(id_, meta, cuerpo)
         return self.leer(id_)
+
+    def anotar(self, titulo: str, texto: str, contexto: str = "") -> tuple[dict, bool]:
+        """Añade una línea a la nota que crece con ese título; la crea si no existe.
+        Devuelve (ficha, False) si esa línea ya estaba."""
+        texto = "\n  ".join(l.strip() for l in texto.strip().splitlines() if l.strip())
+        if not (_una_linea(titulo) and texto):
+            raise ValueError("Hacen falta el título de la nota y el texto")
+        contexto = _una_linea(contexto)
+        linea = f"- {texto}" + (f" — _{contexto}_" if contexto else "")
+        with self.cerrojo:
+            f = self.nota_por_titulo(titulo) or self.crear(titulo, tipo="nota", procesado=True)
+            cuerpo = f["cuerpo"].rstrip()
+            if re.search(rf"^{re.escape(linea)} \(\d{{4}}-\d{{2}}-\d{{2}}\)$", cuerpo, re.M):
+                return f, False
+            ultima = cuerpo.rsplit("\n", 1)[-1]
+            separador = "\n" if ultima.startswith(("- ", "  ")) else "\n\n"
+            self._volcar(f["id"], f["meta"],
+                         f"{cuerpo}{separador}{linea} ({date.today().isoformat()})")
+        return self.leer(f["id"]), True
