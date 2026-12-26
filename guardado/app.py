@@ -20,7 +20,8 @@ log = logging.getLogger("guardado")
 MAX_SUBIDA = 15 * 1024 * 1024
 NUEVA = "Nueva etiqueta…"
 
-INSTRUCCIONES = """Colección personal de cosas para ver, leer, escuchar o recordar.
+INSTRUCCIONES = """El «alijo»: colección personal de cosas para ver, leer, escuchar o recordar.
+«Al alijo» o «mételo en el alijo» significa usar guardar.
 Para «apunta que X me recomienda Y» usa guardar. Para recuperar algo usa buscar.
 Para «procesa lo nuevo»: pide sin_procesar, abre cada ficha con leer (incluye la
 imagen), y con actualizar pon un título claro, el tipo, etiquetas y, en
@@ -36,7 +37,7 @@ def _resumen(f: dict) -> dict:
 
 
 def crear_mcp(almacen: Almacen) -> MCPServer:
-    mcp = MCPServer("guardado", instructions=INSTRUCCIONES)
+    mcp = MCPServer("alijo", instructions=INSTRUCCIONES)
 
     @mcp.tool()
     def guardar(titulo: str = "", tipo: str = "", nota: str = "", enlace: str = "",

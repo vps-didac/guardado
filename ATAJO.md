@@ -1,11 +1,11 @@
-# El Atajo «Guardar»
+# El Atajo «Alijo»
 
 Se monta una vez a mano en la app Atajos. Los nombres de las acciones pueden variar
 un poco según la versión de iOS. **Aún no está probado en un iPhone.**
 
 ## Ajustes
 
-Crea un atajo llamado **Guardar**. En el botón (i): activa **Mostrar en la hoja para
+Crea un atajo llamado **Alijo**. En el botón (i): activa **Mostrar en la hoja para
 compartir**. En el bloque de arriba: *Recibir* **texto, URL e imágenes**; *si no hay
 entrada*, **Continuar**.
 
@@ -57,7 +57,7 @@ Fin
 
 ## Probarlo
 
-1. Ábrelo a mano y guarda una peli: debe salir «Guardado: …».
+1. Ábrelo a mano y guarda una peli: debe salir «Al alijo: …».
 2. Comparte un vídeo de YouTube desde su app.
 3. Comparte una foto desde Fotos.
 
