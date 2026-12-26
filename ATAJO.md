@@ -49,17 +49,39 @@ Si no                                                 ← lo has abierto a mano
     Si no
         Definir variable Tipo = Elemento
     Fin
-    Pedir texto "Título"
-    Pedir texto "Nota (opcional)"
-    POST   tipo = Tipo,  titulo = Título,  nota = Nota
+    Seleccionar de menú "¿Qué guardo?": "Pegar lo copiado" / "Escribirlo"
+      Pegar lo copiado:
+        Obtener portapapeles
+        Pedir texto "Nota (opcional)"
+        Obtener URL de [Portapapeles]
+        Si [URL] tiene cualquier valor
+            POST   tipo = Tipo,  compartido = URL,  nota = Nota
+        Si no
+            Obtener imágenes de [Portapapeles]
+            Si [Imágenes] tiene cualquier valor
+                POST   tipo = Tipo,  imagen = Imágenes (Archivo),  nota = Nota
+            Si no
+                POST   tipo = Tipo,  compartido = Portapapeles,  nota = Nota
+            Fin
+        Fin
+      Escribirlo:
+        Pedir texto "Título"
+        Pedir texto "Nota (opcional)"
+        POST   tipo = Tipo,  titulo = Título,  nota = Nota
+    Fin del menú
 Fin
 ```
+
+La primera vez, iOS pedirá permiso para leer el portapapeles. Para tenerlo a un
+toque, usa el widget de la app Atajos o **Ajustes → Accesibilidad → Tocar → Tocar
+atrás**.
 
 ## Probarlo
 
 1. Ábrelo a mano y guarda una peli: debe salir «Al alijo: …».
 2. Comparte un vídeo de YouTube desde su app.
 3. Comparte una foto desde Fotos.
+4. Copia un enlace, abre el atajo y elige «Pegar lo copiado».
 
 Si sale «No autorizado» o una página de inicio de sesión, revisa las dos cabeceras y
 la política *Service Auth*.
