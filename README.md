@@ -103,7 +103,8 @@ sin configurar nada.
 
 En el PC, abre `https://guardado.thehashcode.org/kobo`, conecta el Kobo por USB y
 elige `.kobo/KoboReader.sqlite`. Cada libro tiene una ficha en `fichas/` (lista
-"Lecturas") y cada subida añade solo lo nuevo. Lo ya importado se apunta en
+"Lecturas") con `empezado`, `terminado`, «Mis notas» y «Subrayados», y cada subida
+añade solo lo nuevo. Las fechas del Kobo solo rellenan huecos: lo escrito a mano manda. Lo ya importado se apunta en
 `Alijo/.kobo.json`, así que lo que borres en Obsidian no vuelve.
 
 Del archivo solo se leen los subrayados y los títulos; se borra al terminar.

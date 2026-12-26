@@ -22,7 +22,9 @@ La persona no tiene que acordarse: decide quien guarda, salvo que ella diga dón
   crece (tipo `nota`), por ejemplo «Frases de cuñao», «Chistes» o «Citas».
 - Reflexiones: si son cortas, línea en la nota «Reflexiones»; si tienen desarrollo,
   ficha propia de tipo `nota`.
-- Subrayados y notas de lectura: una ficha de tipo `lectura` por libro, que crece.
+- Subrayados y notas de lectura: una ficha de tipo `lectura` por libro, que crece,
+  con las propiedades `empezado` y `terminado`, una sección «Mis notas» (lo que
+  opina la persona) y otra «Subrayados» (citas del libro).
   Los del Kobo entran solos desde la página /kobo. Los de papel u otro lector
   (p. ej. una foto de la página) se añaden con actualizar a la ficha de ese libro,
   buscándola antes; se guarda el texto, no la foto. Si una frase sirve para

@@ -90,12 +90,16 @@ def crear_mcp(almacen: Almacen) -> MCPServer:
     @mcp.tool()
     def actualizar(id: str, titulo: str = "", tipo: str = "", estado: str = "",
                    recomendado_por: str = "", tags: list[str] | None = None,
-                   anadir_nota: str = "", procesado: bool | None = None) -> dict:
+                   anadir_nota: str = "", procesado: bool | None = None,
+                   empezado: str = "", terminado: str = "", mis_notas: str = "") -> dict:
         """Cambia una ficha: marcar como visto (estado='hecho'), etiquetar o completar.
-        Las etiquetas y la nota se añaden; no se borra nada."""
+        Las etiquetas y las notas se añaden; no se borra nada.
+        En las fichas de lectura: empezado y terminado (AAAA-MM-DD), y mis_notas para lo que
+        la persona opina o quiere apuntar del libro (anadir_nota queda para citas)."""
         f = almacen.actualizar(id, titulo=titulo, tipo=tipo, estado=estado,
                                recomendado_por=recomendado_por, tags=tags,
-                               anadir_nota=anadir_nota, procesado=procesado)
+                               anadir_nota=anadir_nota, procesado=procesado,
+                               empezado=empezado, terminado=terminado, mis_notas=mis_notas)
         listas.regenerar(almacen)
         return _resumen(f)
 

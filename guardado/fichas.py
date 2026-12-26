@@ -199,20 +199,29 @@ class Almacen:
             if imagen:
                 meta["imagen"] = imagen
             partes = [f"# {titulo}"]
+            if tipo == "lectura":
+                meta.update(empezado=None, terminado=None)      # propiedades a rellenar
+                partes.append("## Mis notas")
             if imagen:
                 partes.append(f"![[{self.prefijo}imagenes/{imagen}]]")
             if nota.strip():
                 partes.append(nota.strip())
             if descripcion.strip():
                 partes.append(f"> {_una_linea(descripcion)}")
+            if tipo == "lectura":
+                partes.append("## Subrayados")
             self._volcar(id_, meta, "\n\n".join(partes))
         return self.leer(id_)
 
     def actualizar(self, id_: str, *, titulo="", tipo="", estado="", recomendado_por="",
-                   tags=None, anadir_nota="", procesado=None) -> dict:
+                   tags=None, anadir_nota="", procesado=None, empezado="", terminado="",
+                   mis_notas="") -> dict:
         """Cambia solo lo que se pasa. Nunca borra texto ni campos escritos a mano."""
         if estado and estado not in ESTADOS:
             raise ValueError(f"estado debe ser uno de: {', '.join(ESTADOS)}")
+        fechas = {k: v for k, v in (("empezado", empezado), ("terminado", terminado)) if v}
+        for v in fechas.values():
+            date.fromisoformat(v)       # ValueError si no es AAAA-MM-DD
         with self.cerrojo:
             f = self.leer(id_)
             meta, cuerpo = f["meta"], f["cuerpo"]
@@ -232,6 +241,14 @@ class Almacen:
                     cuerpo = re.sub(r"^# .+$", lambda _: linea, cuerpo, count=1, flags=re.M)
                 else:
                     cuerpo = f"{linea}\n\n{cuerpo}"
+            meta.update(fechas)
+            if mis_notas.strip():
+                # Al final de «Mis notas», que va antes de los subrayados.
+                antes, marca, despues = re.split(r"(?m)^(## Subrayados)$", cuerpo, maxsplit=1) \
+                    if re.search(r"(?m)^## Subrayados$", cuerpo) else (cuerpo, "", "")
+                cuerpo = f"{antes.rstrip()}\n\n{mis_notas.strip()}"
+                if marca:
+                    cuerpo += f"\n\n{marca}{despues}"
             if anadir_nota.strip():
                 cuerpo = f"{cuerpo.rstrip()}\n\n{anadir_nota.strip()}"
             self._volcar(id_, meta, cuerpo)

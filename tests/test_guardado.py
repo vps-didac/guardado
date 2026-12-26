@@ -211,12 +211,14 @@ def base_kobo(ruta, marcas):
     ruta.unlink(missing_ok=True)
     with closing(sqlite3.connect(ruta)) as db, db:
         db.executescript("""
-            CREATE TABLE content (ContentID TEXT, Title TEXT, Attribution TEXT, VolumeIndex INT);
+            CREATE TABLE content (ContentID TEXT, Title TEXT, Attribution TEXT, VolumeIndex INT,
+                LastTimeStartedReading TEXT, LastTimeFinishedReading TEXT);
             CREATE TABLE Bookmark (BookmarkID TEXT, VolumeID TEXT, ContentID TEXT, Text TEXT,
                 Annotation TEXT, DateCreated TEXT, ChapterProgress REAL, Hidden BOOL);
-            INSERT INTO content VALUES ('libro-1', 'Momo', 'Michael Ende', -1);
-            INSERT INTO content VALUES ('libro-1!a.xhtml', 'a.xhtml', NULL, 0);
-            INSERT INTO content VALUES ('libro-1!a.xhtml-1', 'La ciudad', NULL, 0);
+            INSERT INTO content VALUES ('libro-1', 'Momo', 'Michael Ende', -1,
+                '2026-03-01T10:00:00Z', NULL);
+            INSERT INTO content VALUES ('libro-1!a.xhtml', 'a.xhtml', NULL, 0, NULL, NULL);
+            INSERT INTO content VALUES ('libro-1!a.xhtml-1', 'La ciudad', NULL, 0, NULL, NULL);
         """)
         db.executemany("INSERT INTO Bookmark VALUES (?, 'libro-1', 'libro-1!a.xhtml', ?, ?, "
                        "'2026-12-26', ?, 'false')", marcas)
@@ -237,9 +239,10 @@ def test_kobo(cliente, almacen, tmp_path):
     assert r.json()["mensaje"].startswith("2 subrayados nuevos")
     [f] = almacen.todas()
     assert (f["titulo"], f["tipo"], f["meta"]["autor"]) == ("Momo", "lectura", "Michael Ende")
-    assert ("## La ciudad\n\n- Primera frase ^kobo-a\n  - _me gusta_\n"
+    assert ("## Mis notas\n\n## Subrayados\n\n### La ciudad\n\n- Primera frase ^kobo-a\n  - _me gusta_\n"
             "- Segunda $ {boom} ^kobo-b") in f["cuerpo"]
     assert "Momo" in lista(almacen, "Lecturas")
+    assert (f["meta"]["empezado"], f["meta"]["terminado"]) == ("2026-03-01", None)
 
     # Repetir no duplica, ni resucita lo borrado a mano.
     fichero = almacen.fichas / f"{f['id']}.md"
@@ -251,7 +254,7 @@ def test_kobo(cliente, almacen, tmp_path):
     subir(cliente, gzip.compress(ruta.read_bytes()))
     [f] = almacen.todas()
     assert "mío\n\n- Tercera ^kobo-c" in f["cuerpo"] and "[[#^kobo-a]]: _otra idea_" in f["cuerpo"]
-    assert f["cuerpo"].count("## La ciudad") == 1 and "Segunda" not in f["cuerpo"]
+    assert f["cuerpo"].count("### La ciudad") == 1 and "Segunda" not in f["cuerpo"]
 
 
 def test_kobo_errores(cliente, almacen):
@@ -263,3 +266,20 @@ def test_kobo_errores(cliente, almacen):
     assert cliente.get("/kobo").status_code == 401
     assert "KoboReader.sqlite" in cliente.get("/kobo", headers=ATAJO).text
     assert almacen.todas() == []
+
+
+def test_kobo_respeta_lo_escrito_a_mano(cliente, almacen, tmp_path):
+    ruta = base_kobo(tmp_path / "k.sqlite", [("a", "Frase", None, 0.1)])
+    subir(cliente, gzip.compress(ruta.read_bytes()))
+    [f] = almacen.todas()
+    almacen.actualizar(f["id"], empezado="2026-02-02", mis_notas="Me encantó")
+    with closing(sqlite3.connect(ruta)) as db, db:
+        db.execute("UPDATE content SET LastTimeFinishedReading = '2026-04-05T12:00:00Z' "
+                   "WHERE ContentID = 'libro-1'")
+    r = subir(cliente, gzip.compress(ruta.read_bytes()))
+    assert r.json()["mensaje"] == "No hay subrayados nuevos. Fechas anotadas en 1."
+    [f] = almacen.todas()
+    assert (f["meta"]["empezado"], f["meta"]["terminado"]) == ("2026-02-02", "2026-04-05")
+    assert "## Mis notas\n\nMe encantó\n\n## Subrayados\n\n### La ciudad" in f["cuerpo"]
+    with pytest.raises(ValueError):
+        almacen.actualizar(f["id"], terminado="ayer")

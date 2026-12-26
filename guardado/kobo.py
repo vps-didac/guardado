@@ -1,4 +1,4 @@
-"""Importa los subrayados de un KoboReader.sqlite: una ficha por libro, que crece.
+"""Importa subrayados y fechas de un KoboReader.sqlite: una ficha por libro, que crece.
 
 Solo lee las tablas Bookmark y content; el resto del fichero (que lleva datos de
 la cuenta de Kobo) no se toca, y quien lo sube lo borra al terminar.
@@ -7,6 +7,7 @@ import json
 import re
 import sqlite3
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import listas
@@ -21,8 +22,29 @@ def _linea(texto) -> str:
     return " ".join(str(texto or "").split()).replace("${", "$ {")
 
 
-def leer_base(ruta: Path) -> list[dict]:
-    """Subrayados en orden de lectura, agrupados por libro."""
+def _dia(marca) -> str:
+    """'2026-03-01T23:30:00Z' -> el día en la hora local; '' si no es una fecha."""
+    try:
+        t = datetime.fromisoformat(str(marca).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone().date().isoformat()
+
+
+def _fechas(db) -> dict[str, dict]:
+    """Por libro, cuándo se empezó y se terminó, según el Kobo (a veces no lo sabe)."""
+    columnas = {f[1] for f in db.execute("PRAGMA table_info(content)")}
+    pares = {"empezado": "LastTimeStartedReading", "terminado": "LastTimeFinishedReading"}
+    pares = {campo: col for campo, col in pares.items() if col in columnas}
+    if not pares:
+        return {}
+    pedido = ", ".join(f"{col} AS {campo}" for campo, col in pares.items())
+    return {str(f["ContentID"]): {campo: _dia(f[campo]) for campo in pares}
+            for f in db.execute(f"SELECT ContentID, {pedido} FROM content")}
+
+
+def leer_base(ruta: Path) -> tuple[list[dict], dict[str, dict]]:
+    """Subrayados en orden de lectura, agrupados por libro, y las fechas de cada libro."""
     try:
         with closing(sqlite3.connect(ruta)) as db:
             db.row_factory = sqlite3.Row
@@ -41,6 +63,7 @@ def leer_base(ruta: Path) -> list[dict]:
                 WHERE trim(coalesce(b.Text, '')) != '' {oculto}
                 ORDER BY b.VolumeID, cap.VolumeIndex, b.ContentID, {avance}, b.DateCreated
                 """).fetchall()
+            fechas = _fechas(db)
     except sqlite3.Error as e:
         raise ValueError("no parece un KoboReader.sqlite") from e
     salida = []
@@ -58,7 +81,7 @@ def leer_base(ruta: Path) -> list[dict]:
             "texto": _linea(f["texto"]),
             "comentario": _linea(f["comentario"]),
         })
-    return salida
+    return salida, fechas
 
 
 def _ficha_del_libro(fichas: list[dict], s: dict) -> dict | None:
@@ -73,7 +96,7 @@ def _ficha_del_libro(fichas: list[dict], s: dict) -> dict | None:
 
 
 def importar(almacen: Almacen, ruta: Path) -> str:
-    subrayados = leer_base(ruta)
+    subrayados, fechas = leer_base(ruta)
     with almacen.cerrojo:
         registro_ruta = almacen.raiz / REGISTRO
         try:
@@ -98,13 +121,14 @@ def importar(almacen: Almacen, ruta: Path) -> str:
             f = _ficha_del_libro(almacen.todas(), primero)
             if not f:
                 f = almacen.crear(primero["titulo"], tipo="lectura", estado="recuerdo",
-                                  procesado=True,
-                                  nota=f"_{primero['autor']}_" if primero["autor"] else "")
+                                  procesado=True)
                 f["meta"]["autor"] = primero["autor"]
             volumenes = f["meta"].get("kobo") or []
             f["meta"]["kobo"] = list(dict.fromkeys([*volumenes, volumen]))
             cuerpo = f["cuerpo"].rstrip()
-            titulos = re.findall(r"^## (.+)$", cuerpo, re.M)
+            if not re.search(r"^## Subrayados$", cuerpo, re.M):
+                cuerpo += "\n\n## Subrayados"
+            titulos = re.findall(r"^### (.+)$", cuerpo, re.M)
             capitulo = titulos[-1] if titulos else ""
             separador = "\n\n"
             if re.search(r"^ *- .*\Z", cuerpo.rsplit("\n", 1)[-1]):
@@ -112,7 +136,7 @@ def importar(almacen: Almacen, ruta: Path) -> str:
             for s in lista:
                 if s["capitulo"] and s["capitulo"] != capitulo:
                     capitulo = s["capitulo"]
-                    cuerpo += f"\n\n## {capitulo}"
+                    cuerpo += f"\n\n### {capitulo}"
                     separador = "\n\n"
                 cuerpo += f"{separador}- {s['texto']} ^kobo-{s['id']}"
                 if s["comentario"]:
@@ -129,11 +153,27 @@ def importar(almacen: Almacen, ruta: Path) -> str:
                                    f"Nota del Kobo sobre [[#^kobo-{s['id']}]]: _{s['comentario']}_")
                 tocados.add(f["id"])
 
+        # Las fechas solo rellenan huecos: lo que se haya puesto a mano manda.
+        fechados = 0
+        for f in almacen.todas():
+            if f["tipo"] != "lectura":
+                continue
+            huecos = {}
+            for volumen in f["meta"].get("kobo") or []:
+                for campo, dia in fechas.get(volumen, {}).items():
+                    if dia and not f["meta"].get(campo):
+                        huecos[campo] = dia
+            if huecos:
+                almacen._volcar(f["id"], {**f["meta"], **huecos}, f["cuerpo"])
+                fechados += 1
+
         escribir(registro_ruta, json.dumps(registro, ensure_ascii=False, indent=0))
     listas.regenerar(almacen)
-    if not tocados:
-        return "No hay subrayados nuevos."
-    return f"{nuevos} subrayados nuevos y {len(comentados)} notas cambiadas, en {len(tocados)} libros."
+    mensaje = "No hay subrayados nuevos."
+    if tocados:
+        mensaje = (f"{nuevos} subrayados nuevos y {len(comentados)} notas cambiadas, "
+                   f"en {len(tocados)} libros.")
+    return mensaje + (f" Fechas anotadas en {fechados}." if fechados else "")
 
 
 PAGINA = """<!doctype html>
