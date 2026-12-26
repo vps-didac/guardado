@@ -15,9 +15,11 @@ services:
     cap_drop: [ALL]
     env_file:
       - secrets.env
+    environment:
+      PREFIJO_ENLACES: Guardado     # nombre de la carpeta dentro de la bóveda
     volumes:
-      # Solo su carpeta: no ve la bóveda ni nada más del VPS.
-      - ${GUARDADO_DATOS:-/home/ubuntu/apps/datos/guardado}:/datos
+      # Solo su carpeta: no ve el resto de la bóveda (ni 99_Private) ni nada más del VPS.
+      - ${GUARDADO_DATOS:-/home/ubuntu/apps/lab-ai/obsidian-vault/Guardado}:/datos
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
       interval: 60s

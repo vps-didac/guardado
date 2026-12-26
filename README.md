@@ -5,7 +5,7 @@ hablando con Claude, y cada una queda en un `.md`.
 
 ```
 iPhone: Atajo ──┐  Cloudflare Access   ┌──────────┐
-                ├──► túnel ──► :8790 ──► guardado │──► apps/datos/guardado ⇄ Syncthing ⇄ PC
+                ├──► túnel ──► :8790 ──► guardado │──► bóveda/Guardado ⇄ Syncthing ⇄ PC
 Claude ─────────┘                      └──────────┘      fichas/ imagenes/ listas/
 ```
 
@@ -21,7 +21,7 @@ Claude ─────────┘                      └──────
 | `guardado/enlaces.py` | Título y descripción de un enlace, sin poder llegar a la red del VPS |
 | `guardado/imagenes.py` | Reduce la imagen y le quita los metadatos (GPS) |
 
-El contenedor solo monta `apps/datos/guardado`. Sin configurar Access responde 401
+El contenedor solo monta la carpeta `Guardado/` de la bóveda, así que no ve `99_Private`. Sin configurar Access responde 401
 a todo salvo `/healthz`.
 
 ## Una ficha
@@ -79,17 +79,17 @@ en el móvil.
 
 Ver [ATAJO.md](ATAJO.md).
 
-### 5. Syncthing
+### 5. Obsidian y SilverBullet
 
-En el `docker-compose.yml` de Syncthing (`apps/infra/syncthing`) añade el volumen
-y ejecuta `docker compose up -d`:
+Las fichas viven en `Guardado/`, dentro de la bóveda, y Syncthing las lleva al PC
+sin configurar nada.
+
+Para que no llenen SilverBullet, añade a las variables de su `docker-compose.yml`
+(`apps/lab-ai/silverbullet`) y ejecuta `docker compose up -d`:
 
 ```
-- /home/ubuntu/apps/datos/guardado:/guardado
+- SB_SPACE_IGNORE=Guardado/
 ```
-
-En `http://oracle:8384` añade la carpeta `/guardado`, compártela con el PC y ábrela
-allí en Obsidian como otra bóveda.
 
 ## Uso con Claude
 
@@ -102,7 +102,7 @@ allí en Obsidian como otra bóveda.
 ## Límites
 
 - El conector de Claude no puede subir imágenes: van por el Atajo.
-- La copia fuera de Oracle sigue pendiente; `apps/datos/guardado` debe entrar en ella.
+- La copia fuera de Oracle sigue pendiente; la bóveda entera debe entrar en ella.
 - Muchas webs (Instagram, TikTok) no dejan leer el título: conviene añadir una nota.
 
 ## Tests

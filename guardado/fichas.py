@@ -66,8 +66,10 @@ def escribir(ruta: Path, contenido: str) -> None:
 
 
 class Almacen:
-    def __init__(self, raiz: Path):
+    def __init__(self, raiz: Path, prefijo: str = ""):
         self.raiz = Path(raiz)
+        # Ruta de la carpeta dentro de la bóveda, para que los enlaces de Obsidian acierten.
+        self.prefijo = f"{prefijo.strip('/')}/" if prefijo.strip("/") else ""
         self.fichas = self.raiz / "fichas"
         self.imagenes = self.raiz / "imagenes"
         self.fichas.mkdir(parents=True, exist_ok=True)
@@ -193,7 +195,7 @@ class Almacen:
                 meta["imagen"] = imagen
             partes = [f"# {titulo}"]
             if imagen:
-                partes.append(f"![[imagenes/{imagen}]]")
+                partes.append(f"![[{self.prefijo}imagenes/{imagen}]]")
             if nota.strip():
                 partes.append(nota.strip())
             if descripcion.strip():

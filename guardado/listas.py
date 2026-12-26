@@ -10,10 +10,10 @@ from .fichas import Almacen, escribir, slug
 MARCA = "<!-- generado por guardado: no editar, se rehace solo -->"
 
 
-def _linea(f: dict) -> str:
+def _linea(f: dict, prefijo: str) -> str:
     titulo = f["titulo"].replace("[", "(").replace("]", ")").replace("|", "-")
     extra = f" · {f['recomendado_por']}" if f["recomendado_por"] else ""
-    return f"- [[fichas/{f['id']}|{titulo}]]{extra} ({f['guardado']})"
+    return f"- [[{prefijo}fichas/{f['id']}|{titulo}]]{extra} ({f['guardado']})"
 
 
 def construir(fichas: list[dict]) -> dict[str, list[dict]]:
@@ -44,7 +44,7 @@ def regenerar(almacen: Almacen) -> None:
     carpeta.mkdir(exist_ok=True)
     with almacen.cerrojo:
         listas = construir(almacen.todas())
-        textos = {f"{nombre}.md": "\n".join([MARCA, f"# {nombre}", "", *map(_linea, fichas), ""])
+        textos = {f"{nombre}.md": "\n".join([MARCA, f"# {nombre}", "", *(_linea(f, almacen.prefijo) for f in fichas), ""])
                   for nombre, fichas in listas.items()}
         for nombre, texto in textos.items():
             ruta = carpeta / nombre
