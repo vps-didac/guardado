@@ -1,11 +1,11 @@
-# guardado
+# Alijo
 
 Cosas para ver, leer, escuchar o recordar. Se mandan desde un Atajo del iPhone o
 hablando con Claude, y cada una queda en un `.md`.
 
 ```
 iPhone: Atajo ──┐  Cloudflare Access   ┌──────────┐
-                ├──► túnel ──► :8790 ──► guardado │──► bóveda/Guardado ⇄ Syncthing ⇄ PC
+                ├──► túnel ──► :8790 ──► alijo    │──► bóveda/Alijo    ⇄ Syncthing ⇄ PC
 Claude ─────────┘                      └──────────┘      fichas/ imagenes/ listas/
 ```
 
@@ -21,7 +21,7 @@ Claude ─────────┘                      └──────
 | `guardado/enlaces.py` | Título y descripción de un enlace, sin poder llegar a la red del VPS |
 | `guardado/imagenes.py` | Reduce la imagen y le quita los metadatos (GPS) |
 
-El contenedor solo monta la carpeta `Guardado/` de la bóveda, así que no ve `99_Private`. Sin configurar Access responde 401
+El contenedor solo monta la carpeta `Alijo/` de la bóveda, así que no ve `99_Private`. Sin configurar Access responde 401
 a todo salvo `/healthz`.
 
 ## Una ficha
@@ -71,7 +71,7 @@ cp secrets.env.example secrets.env && chmod 600 secrets.env
 
 ### 3. Claude
 
-En claude.ai → Ajustes → Conectores → añadir conector personalizado:
+En claude.ai → Ajustes → Conectores → añadir conector personalizado, con el nombre **Alijo**:
 `https://guardado.thehashcode.org/mcp`. Inicia sesión con tu correo. Queda también
 en el móvil.
 
@@ -81,12 +81,12 @@ Ver [ATAJO.md](ATAJO.md).
 
 ### 5. Obsidian
 
-Las fichas viven en `Guardado/`, dentro de la bóveda, y Syncthing las lleva al PC
+Las fichas viven en `Alijo/`, dentro de la bóveda, y Syncthing las lleva al PC
 sin configurar nada.
 
 ## Uso con Claude
 
-- «Apunta que Chemi me recomienda La llegada.»
+- «Mete en el alijo que Chemi me recomienda La llegada.»
 - «¿Qué pelis tengo pendientes?»
 - «Ya he visto Dune.»
 - «Busca el meme del gato de las reuniones.»

@@ -54,7 +54,7 @@ def lista(almacen, nombre):
 def test_recomendacion_a_mano(almacen):
     mensaje, f = acciones.guardar(almacen, titulo="La llegada", tipo="Pelicula",
                                   recomendado_por="Chemi", nota="lingüística")
-    assert mensaje == "Guardado: La llegada"
+    assert mensaje == "Al alijo: La llegada"
     assert (f["tipo"], f["estado"], f["procesado"]) == ("película", "pendiente", False)
     assert f["id"] in lista(almacen, "Pendientes - pelicula")
     assert "La llegada" in lista(almacen, "Recomendado por chemi")
@@ -62,10 +62,10 @@ def test_recomendacion_a_mano(almacen):
 
 
 def test_enlaces_con_prefijo_de_la_boveda(tmp_path):
-    a = Almacen(tmp_path, "Guardado")
+    a = Almacen(tmp_path, "Alijo")
     _, f = acciones.guardar(a, imagen=png(), nota="gato")
-    assert f"![[Guardado/imagenes/{f['imagen']}]]" in f["cuerpo"]
-    assert f"[[Guardado/fichas/{f['id']}|" in lista(a, "Recuerdos")
+    assert f"![[Alijo/imagenes/{f['imagen']}]]" in f["cuerpo"]
+    assert f"[[Alijo/fichas/{f['id']}|" in lista(a, "Recuerdos")
 
 
 def test_marcar_como_visto_mueve_de_lista(almacen):
@@ -134,7 +134,7 @@ def test_sin_configurar_no_entra_nadie(almacen):
 
 def test_atajo_etiqueta_nueva(cliente):
     r = cliente.post("/api/guardar", data={"titulo": "Kind of Blue", "tipo": "disco"}, headers=ATAJO)
-    assert r.json()["mensaje"] == "Guardado: Kind of Blue"
+    assert r.json()["mensaje"] == "Al alijo: Kind of Blue"
     tipos = cliente.get("/api/tipos", headers=ATAJO).json()["tipos"]
     assert "disco" in tipos and tipos[-1] == NUEVA
 

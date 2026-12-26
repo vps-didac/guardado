@@ -44,4 +44,4 @@ def guardar(almacen: Almacen, *, compartido="", titulo="", tipo="", nota="",
                           recomendado_por=recomendado_por, tags=tags,
                           descripcion=descripcion, imagen=nombre_imagen, procesado=procesado)
     listas.regenerar(almacen)
-    return f"Guardado: {ficha['titulo']}", ficha
+    return f"Al alijo: {ficha['titulo']}", ficha
