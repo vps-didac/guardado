@@ -170,7 +170,7 @@ def rpc(cliente, metodo, params):
 
 def test_claude_por_mcp(cliente, almacen):
     nombres = {t["name"] for t in rpc(cliente, "tools/list", {})["tools"]}
-    assert nombres == {"anotar", "guardar", "buscar", "leer", "actualizar", "sin_procesar", "tipos"}
+    assert nombres == {"anotar", "pasar_a_nota", "guardar", "buscar", "leer", "actualizar", "sin_procesar", "tipos"}
     r = rpc(cliente, "tools/call", {"name": "guardar", "arguments": {"titulo": "Heat", "tipo": "película"}})
     assert not r.get("isError")
     _, f = acciones.guardar(almacen, imagen=png(), nota="meme")
@@ -313,3 +313,31 @@ def test_kobo_libros_abiertos_y_progreso(cliente, almacen, tmp_path):
         (almacen.fichas / f"{f['id']}.md").unlink()
     poner(("A medias", 1, 70))
     assert almacen.todas() == []
+
+
+def test_frase_de_la_bandeja_a_nota(almacen):
+    _, f = acciones.guardar(almacen, compartido="separar la obra del artista, voy a cagar")
+    assert f["titulo"] in lista(almacen, "Bandeja")
+    assert not (almacen.raiz / "listas" / "Pendientes - sin-clasificar.md").exists()
+    nota = almacen.pasar_a_nota(f["id"], "Frases de cuñao", "separar la obra del artista", "voy a cagar")
+    assert "- separar la obra del artista — _voy a cagar_" in nota["cuerpo"]
+    assert (almacen.raiz / "papelera" / f"{f['id']}.md").is_file()
+    assert [x["id"] for x in almacen.todas()] == [nota["id"]]
+
+
+def test_no_retira_lo_que_no_es_texto_suelto(almacen):
+    _, f = acciones.guardar(almacen, compartido="https://example.org/a")
+    with pytest.raises(ValueError):
+        almacen.pasar_a_nota(f["id"], "Chistes")
+
+
+def test_pagina_apuntar(cliente):
+    persona = {"Cf-Access-Jwt-Assertion": token(email="yo@example.com")}
+    assert "Al alijo" in cliente.get("/apuntar", headers=persona).text
+    assert cliente.get("/apuntar").status_code == 401
+    r = cliente.post("/api/guardar", json={"compartido": "nachos obligatorios"},
+                     headers={**persona, "Origin": "http://testserver"})
+    assert r.json()["mensaje"] == "Al alijo: nachos obligatorios"
+    r = cliente.post("/api/guardar", data={"compartido": "x"},
+                     headers={**persona, "Origin": "https://mala.example"})
+    assert r.status_code == 403

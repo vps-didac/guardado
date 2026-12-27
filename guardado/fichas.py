@@ -272,3 +272,16 @@ class Almacen:
             self._volcar(f["id"], f["meta"],
                          f"{cuerpo}{separador}{linea} ({date.today().isoformat()})")
         return self.leer(f["id"]), True
+
+    def pasar_a_nota(self, id_: str, nota: str, texto: str = "", contexto: str = "") -> dict:
+        """Lo de la bandeja que era una línea suelta. La ficha no se borra: va a papelera/."""
+        with self.cerrojo:
+            f = self.leer(id_)
+            if f["procesado"] or f["imagen"] or f["enlace"] or f["tipo"] in ("nota", "lectura"):
+                raise ValueError("Solo se puede pasar a nota texto suelto que siga en la bandeja")
+            cuerpo = re.sub(r"\A\s*# .+\n?", "", f["cuerpo"]).strip()
+            destino, _ = self.anotar(nota, texto.strip() or cuerpo or f["titulo"], contexto)
+            papelera = self.raiz / "papelera"
+            papelera.mkdir(exist_ok=True)
+            os.replace(self.fichas / f"{id_}.md", papelera / f"{id_}.md")
+        return destino

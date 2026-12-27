@@ -5,7 +5,7 @@ listas/ no se borra ni se pisa.
 """
 from collections import defaultdict
 
-from .fichas import Almacen, escribir, slug
+from .fichas import SIN_TIPO, Almacen, escribir, slug
 from .reglas import REGLAS
 
 MARCA = "<!-- generado por guardado: no editar, se rehace solo -->"
@@ -24,7 +24,7 @@ def construir(fichas: list[dict]) -> dict[str, list[dict]]:
     for f in fichas:
         if f["tipo"] in ("nota", "idea", "lectura"):
             listas[{"nota": "Notas", "idea": "Ideas", "lectura": "Lecturas"}[f["tipo"]]].append(f)
-        elif f["estado"] in ("pendiente", "en curso"):
+        elif f["estado"] in ("pendiente", "en curso") and (f["procesado"] or f["tipo"] != SIN_TIPO):
             listas[f"Pendientes - {slug(f['tipo'])}"].append(f)
         elif f["estado"] == "recuerdo":
             listas["Recuerdos"].append(f)
