@@ -8,6 +8,7 @@ REGLAS = """## Formato
 
 - `fichas/`: un `.md` por cosa, con cabecera YAML (tipo, estado, guardado, procesado
   y, si los hay, enlace, recomendado_por, tags, imagen) y el título en `# `.
+- `papelera/`: fichas de la bandeja que se pasaron a una nota. Se puede vaciar.
 - `imagenes/`: las imágenes, enlazadas desde su ficha.
 - `listas/`: índices que se generan solos a partir de las fichas. Se pueden borrar.
 - Estados: pendiente, en curso, hecho, recuerdo.

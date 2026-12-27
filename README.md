@@ -97,6 +97,7 @@ sin configurar nada.
 - «Guarda la frase "…", se me ha ocurrido cocinando.» (va a la nota que toque)
 - «Idea: un panel para el VPS.»
 - «Busca el meme del gato de las reuniones.»
+- «Revisa la bandeja»: ordena lo apuntado sin chat (Atajo o la página `/apuntar`).
 - «Procesa lo nuevo»: completa título, tipo, etiquetas y describe las imágenes.
 
 ## Subrayados del Kobo
