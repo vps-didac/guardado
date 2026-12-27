@@ -31,20 +31,42 @@ def _dia(marca) -> str:
     return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone().date().isoformat()
 
 
-def _fechas(db) -> dict[str, dict]:
-    """Por libro, cuándo se empezó y se terminó, según el Kobo (a veces no lo sabe)."""
+def _titulo(titulo, volumen) -> str:
+    """El título del Kobo o, si no lo tiene, el nombre del fichero."""
+    nombre = str(volumen).rsplit("/", 1)[-1]
+    return _linea(titulo) or _linea(re.sub(r"(\.kepub)?\.(epub|pdf)$", "", nombre))
+
+
+def _libros(db) -> dict[str, dict]:
+    """Lo que el Kobo sabe de cada libro: título, fechas (a veces faltan) y cuánto se ha leído."""
     columnas = {f[1] for f in db.execute("PRAGMA table_info(content)")}
-    pares = {"empezado": "LastTimeStartedReading", "terminado": "LastTimeFinishedReading"}
-    pares = {campo: col for campo, col in pares.items() if col in columnas}
-    if not pares:
-        return {}
-    pedido = ", ".join(f"{col} AS {campo}" for campo, col in pares.items())
-    return {str(f["ContentID"]): {campo: _dia(f[campo]) for campo in pares}
-            for f in db.execute(f"SELECT ContentID, {pedido} FROM content")}
+
+    def col(nombre):
+        return nombre if nombre in columnas else "NULL"
+
+    solo_libros = "WHERE ContentType = 6" if "ContentType" in columnas else ""
+    filas = db.execute(f"""
+        SELECT ContentID AS volumen, Title AS titulo, Attribution AS autor,
+               {col("LastTimeStartedReading")} AS empezado,
+               {col("LastTimeFinishedReading")} AS terminado,
+               {col("ReadStatus")} AS situacion, {col("___PercentRead")} AS porcentaje
+        FROM content {solo_libros}""")
+    def leido(f) -> int:
+        return 100 if f["situacion"] == 2 else min(max(int(f["porcentaje"] or 0), 0), 100)
+
+    return {str(f["volumen"]): {
+        "volumen": str(f["volumen"]),
+        "titulo": _titulo(f["titulo"], f["volumen"]),
+        "autor": _linea(f["autor"]),
+        "empezado": _dia(f["empezado"]),
+        "terminado": _dia(f["terminado"]),
+        "leido": leido(f),
+        "abierto": f["situacion"] in (1, 2) or leido(f) > 0,
+    } for f in filas}
 
 
 def leer_base(ruta: Path) -> tuple[list[dict], dict[str, dict]]:
-    """Subrayados en orden de lectura, agrupados por libro, y las fechas de cada libro."""
+    """Subrayados en orden de lectura, agrupados por libro, y los datos de cada libro."""
     try:
         with closing(sqlite3.connect(ruta)) as db:
             db.row_factory = sqlite3.Row
@@ -63,25 +85,24 @@ def leer_base(ruta: Path) -> tuple[list[dict], dict[str, dict]]:
                 WHERE trim(coalesce(b.Text, '')) != '' {oculto}
                 ORDER BY b.VolumeID, cap.VolumeIndex, b.ContentID, {avance}, b.DateCreated
                 """).fetchall()
-            fechas = _fechas(db)
+            datos = _libros(db)
     except sqlite3.Error as e:
         raise ValueError("no parece un KoboReader.sqlite") from e
     salida = []
     for f in filas:
-        nombre = str(f["volumen"]).rsplit("/", 1)[-1]
         capitulo = _linea(f["capitulo"])
         if re.search(r"\.x?html?\b|^file:|!", capitulo, re.I):   # nombre interno, no un título
             capitulo = ""
         salida.append({
             "id": re.sub(r"[^A-Za-z0-9-]", "-", str(f["id"])),
             "volumen": str(f["volumen"]),
-            "titulo": _linea(f["titulo"]) or _linea(re.sub(r"(\.kepub)?\.(epub|pdf)$", "", nombre)),
+            "titulo": _titulo(f["titulo"], f["volumen"]),
             "autor": _linea(f["autor"]),
             "capitulo": capitulo,
             "texto": _linea(f["texto"]),
             "comentario": _linea(f["comentario"]),
         })
-    return salida, fechas
+    return salida, datos
 
 
 def _ficha_del_libro(fichas: list[dict], s: dict) -> dict | None:
@@ -96,7 +117,7 @@ def _ficha_del_libro(fichas: list[dict], s: dict) -> dict | None:
 
 
 def importar(almacen: Almacen, ruta: Path) -> str:
-    subrayados, fechas = leer_base(ruta)
+    subrayados, datos = leer_base(ruta)
     with almacen.cerrojo:
         registro_ruta = almacen.raiz / REGISTRO
         try:
@@ -105,6 +126,10 @@ def importar(almacen: Almacen, ruta: Path) -> str:
             registro = {}
         fichas = almacen.todas()
         ya_escritos = {i for f in fichas for i in re.findall(r"\^kobo-([A-Za-z0-9-]+)", f["cuerpo"])}
+
+        # Libros que ya tuvieron ficha: si la borraste, no se vuelve a crear.
+        conocidos = {s["volumen"] for s in subrayados if s["id"] in registro}
+        conocidos |= {v for f in fichas for v in f["meta"].get("kobo") or []}
 
         libros: dict[str, list[dict]] = {}
         comentados = []
@@ -153,19 +178,42 @@ def importar(almacen: Almacen, ruta: Path) -> str:
                                    f"Nota del Kobo sobre [[#^kobo-{s['id']}]]: _{s['comentario']}_")
                 tocados.add(f["id"])
 
+        sin_subrayar = 0
+        for volumen, libro in datos.items():
+            if not libro["abierto"] or volumen in conocidos or f"libro:{volumen}" in registro:
+                continue
+            f = _ficha_del_libro(almacen.todas(), libro)
+            if not f:
+                f = almacen.crear(libro["titulo"], tipo="lectura", estado="recuerdo",
+                                  procesado=True)
+                f["meta"]["autor"] = libro["autor"]
+                sin_subrayar += 1
+            f["meta"]["kobo"] = list(dict.fromkeys([*(f["meta"].get("kobo") or []), volumen]))
+            almacen._volcar(f["id"], f["meta"], f["cuerpo"])
+
         # Las fechas solo rellenan huecos: lo que se haya puesto a mano manda.
-        fechados = 0
+        # El porcentaje, en cambio, es el del Kobo y se actualiza.
+        fechados = avanzados = 0
         for f in almacen.todas():
             if f["tipo"] != "lectura":
                 continue
             huecos = {}
             for volumen in f["meta"].get("kobo") or []:
-                for campo, dia in fechas.get(volumen, {}).items():
+                registro[f"libro:{volumen}"] = ""
+                for campo in ("empezado", "terminado"):
+                    dia = datos.get(volumen, {}).get(campo)
                     if dia and not f["meta"].get(campo):
                         huecos[campo] = dia
-            if huecos:
-                almacen._volcar(f["id"], {**f["meta"], **huecos}, f["cuerpo"])
-                fechados += 1
+            # Si hay dos copias del mismo libro, cuenta la más avanzada.
+            leido = max((datos.get(v, {}).get("leido", 0) for v in f["meta"].get("kobo") or []),
+                        default=0)
+            cambios = dict(huecos)
+            if leido and leido != f["meta"].get("leido"):
+                cambios["leido"] = leido
+                avanzados += 1
+            if cambios:
+                almacen._volcar(f["id"], {**f["meta"], **cambios}, f["cuerpo"])
+                fechados += bool(huecos)
 
         escribir(registro_ruta, json.dumps(registro, ensure_ascii=False, indent=0))
     listas.regenerar(almacen)
@@ -173,6 +221,10 @@ def importar(almacen: Almacen, ruta: Path) -> str:
     if tocados:
         mensaje = (f"{nuevos} subrayados nuevos y {len(comentados)} notas cambiadas, "
                    f"en {len(tocados)} libros.")
+    if sin_subrayar:
+        mensaje += f" Fichas de libros sin subrayados: {sin_subrayar}."
+    if avanzados:
+        mensaje += f" Progreso actualizado en {avanzados}."
     return mensaje + (f" Fechas anotadas en {fechados}." if fechados else "")
 
 
@@ -194,7 +246,7 @@ PAGINA = """<!doctype html>
 </ol>
 <input type="file" id="archivo" accept=".sqlite">
 <p id="estado" role="status"></p>
-<p>Solo se añade lo nuevo. El archivo se borra del servidor al terminar.</p>
+<p>También entran los libros abiertos sin subrayados. Se añade lo nuevo y se actualiza el porcentaje leído. El archivo se borra del servidor al terminar.</p>
 <script>
 const archivo = document.getElementById("archivo"), estado = document.getElementById("estado");
 archivo.onchange = async () => {

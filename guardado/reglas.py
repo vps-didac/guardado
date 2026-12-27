@@ -23,7 +23,7 @@ La persona no tiene que acordarse: decide quien guarda, salvo que ella diga dón
 - Reflexiones: si son cortas, línea en la nota «Reflexiones»; si tienen desarrollo,
   ficha propia de tipo `nota`.
 - Subrayados y notas de lectura: una ficha de tipo `lectura` por libro, que crece,
-  con las propiedades `empezado` y `terminado`, una sección «Mis notas» (lo que
+  con las propiedades `empezado`, `terminado` y `leido` (porcentaje), una sección «Mis notas» (lo que
   opina la persona) y otra «Subrayados» (citas del libro).
   Los del Kobo entran solos desde la página /kobo. Los de papel u otro lector
   (p. ej. una foto de la página) se añaden con actualizar a la ficha de ese libro,
