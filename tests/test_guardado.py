@@ -286,19 +286,30 @@ def test_kobo_respeta_lo_escrito_a_mano(cliente, almacen, tmp_path):
         almacen.actualizar(f["id"], terminado="ayer")
 
 
-def test_kobo_libros_terminados_sin_subrayados(cliente, almacen, tmp_path):
+def test_kobo_libros_abiertos_y_progreso(cliente, almacen, tmp_path):
     ruta = base_kobo(tmp_path / "k.sqlite", [])
-    with closing(sqlite3.connect(ruta)) as db, db:
-        for id_, titulo, situacion, porcentaje in (("t", "Terminado", 2, 100), ("c", "Casi", 1, 93),
-                                                   ("m", "A medias", 1, 89), ("n", "Sin abrir", 0, 0)):
-            db.execute("INSERT INTO content VALUES (?, ?, 'Ana', -1, NULL, NULL, 6, ?, ?)",
-                       (id_, titulo, situacion, porcentaje))
-    r = subir(cliente, gzip.compress(ruta.read_bytes()))
-    assert r.json()["mensaje"] == "No hay subrayados nuevos. Libros terminados sin subrayados: 2."
-    assert {f["titulo"] for f in almacen.todas()} == {"Terminado", "Casi"}
+
+    def poner(*libros):
+        with closing(sqlite3.connect(ruta)) as db, db:
+            db.execute("DELETE FROM content")
+            for titulo, situacion, porcentaje in libros:
+                db.execute("INSERT INTO content VALUES (?, ?, 'Ana', -1, NULL, NULL, 6, ?, ?)",
+                           (titulo, titulo, situacion, porcentaje))
+        return subir(cliente, gzip.compress(ruta.read_bytes())).json()["mensaje"]
+
+    def leidos():
+        return {f["titulo"]: f["meta"]["leido"] for f in almacen.todas()}
+
+    mensaje = poner(("Terminado", 2, 99), ("A medias", 1, 40), ("Sin abrir", 0, 0))
+    assert mensaje == ("No hay subrayados nuevos. Fichas de libros sin subrayados: 2. "
+                       "Progreso actualizado en 2.")
+    assert leidos() == {"Terminado": 100, "A medias": 40}
+
+    assert poner(("A medias", 1, 55)) == "No hay subrayados nuevos. Progreso actualizado en 1."
+    assert leidos()["A medias"] == 55
 
     # Una ficha borrada no vuelve.
     for f in almacen.todas():
         (almacen.fichas / f"{f['id']}.md").unlink()
-    subir(cliente, gzip.compress(ruta.read_bytes()))
+    poner(("A medias", 1, 70))
     assert almacen.todas() == []

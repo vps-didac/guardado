@@ -200,7 +200,7 @@ class Almacen:
                 meta["imagen"] = imagen
             partes = [f"# {titulo}"]
             if tipo == "lectura":
-                meta.update(empezado=None, terminado=None)      # propiedades a rellenar
+                meta.update(empezado=None, terminado=None, leido=None)      # propiedades a rellenar
                 partes.append("## Mis notas")
             if imagen:
                 partes.append(f"![[{self.prefijo}imagenes/{imagen}]]")

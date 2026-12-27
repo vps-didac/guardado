@@ -15,8 +15,6 @@ from .fichas import Almacen, escribir, normaliza
 
 # Qué se ha importado ya: así borrar o mover un subrayado en Obsidian no lo resucita.
 REGISTRO = ".kobo.json"
-# Con este porcentaje leído un libro tiene ficha aunque no tenga subrayados.
-CASI_TERMINADO = 90
 
 
 def _linea(texto) -> str:
@@ -40,7 +38,7 @@ def _titulo(titulo, volumen) -> str:
 
 
 def _libros(db) -> dict[str, dict]:
-    """Lo que el Kobo sabe de cada libro: título, fechas (a veces faltan) y si está acabado."""
+    """Lo que el Kobo sabe de cada libro: título, fechas (a veces faltan) y cuánto se ha leído."""
     columnas = {f[1] for f in db.execute("PRAGMA table_info(content)")}
 
     def col(nombre):
@@ -53,13 +51,17 @@ def _libros(db) -> dict[str, dict]:
                {col("LastTimeFinishedReading")} AS terminado,
                {col("ReadStatus")} AS situacion, {col("___PercentRead")} AS porcentaje
         FROM content {solo_libros}""")
+    def leido(f) -> int:
+        return 100 if f["situacion"] == 2 else min(max(int(f["porcentaje"] or 0), 0), 100)
+
     return {str(f["volumen"]): {
         "volumen": str(f["volumen"]),
         "titulo": _titulo(f["titulo"], f["volumen"]),
         "autor": _linea(f["autor"]),
         "empezado": _dia(f["empezado"]),
         "terminado": _dia(f["terminado"]),
-        "acabado": f["situacion"] == 2 or (f["porcentaje"] or 0) >= CASI_TERMINADO,
+        "leido": leido(f),
+        "abierto": f["situacion"] in (1, 2) or leido(f) > 0,
     } for f in filas}
 
 
@@ -176,21 +178,22 @@ def importar(almacen: Almacen, ruta: Path) -> str:
                                    f"Nota del Kobo sobre [[#^kobo-{s['id']}]]: _{s['comentario']}_")
                 tocados.add(f["id"])
 
-        terminados = 0
+        sin_subrayar = 0
         for volumen, libro in datos.items():
-            if not libro["acabado"] or volumen in conocidos or f"libro:{volumen}" in registro:
+            if not libro["abierto"] or volumen in conocidos or f"libro:{volumen}" in registro:
                 continue
             f = _ficha_del_libro(almacen.todas(), libro)
             if not f:
                 f = almacen.crear(libro["titulo"], tipo="lectura", estado="recuerdo",
                                   procesado=True)
                 f["meta"]["autor"] = libro["autor"]
-                terminados += 1
+                sin_subrayar += 1
             f["meta"]["kobo"] = list(dict.fromkeys([*(f["meta"].get("kobo") or []), volumen]))
             almacen._volcar(f["id"], f["meta"], f["cuerpo"])
 
         # Las fechas solo rellenan huecos: lo que se haya puesto a mano manda.
-        fechados = 0
+        # El porcentaje, en cambio, es el del Kobo y se actualiza.
+        fechados = avanzados = 0
         for f in almacen.todas():
             if f["tipo"] != "lectura":
                 continue
@@ -201,9 +204,16 @@ def importar(almacen: Almacen, ruta: Path) -> str:
                     dia = datos.get(volumen, {}).get(campo)
                     if dia and not f["meta"].get(campo):
                         huecos[campo] = dia
-            if huecos:
-                almacen._volcar(f["id"], {**f["meta"], **huecos}, f["cuerpo"])
-                fechados += 1
+            # Si hay dos copias del mismo libro, cuenta la más avanzada.
+            leido = max((datos.get(v, {}).get("leido", 0) for v in f["meta"].get("kobo") or []),
+                        default=0)
+            cambios = dict(huecos)
+            if leido and leido != f["meta"].get("leido"):
+                cambios["leido"] = leido
+                avanzados += 1
+            if cambios:
+                almacen._volcar(f["id"], {**f["meta"], **cambios}, f["cuerpo"])
+                fechados += bool(huecos)
 
         escribir(registro_ruta, json.dumps(registro, ensure_ascii=False, indent=0))
     listas.regenerar(almacen)
@@ -211,8 +221,10 @@ def importar(almacen: Almacen, ruta: Path) -> str:
     if tocados:
         mensaje = (f"{nuevos} subrayados nuevos y {len(comentados)} notas cambiadas, "
                    f"en {len(tocados)} libros.")
-    if terminados:
-        mensaje += f" Libros terminados sin subrayados: {terminados}."
+    if sin_subrayar:
+        mensaje += f" Fichas de libros sin subrayados: {sin_subrayar}."
+    if avanzados:
+        mensaje += f" Progreso actualizado en {avanzados}."
     return mensaje + (f" Fechas anotadas en {fechados}." if fechados else "")
 
 
@@ -234,7 +246,7 @@ PAGINA = """<!doctype html>
 </ol>
 <input type="file" id="archivo" accept=".sqlite">
 <p id="estado" role="status"></p>
-<p>También entran los libros terminados o leídos al 90 %. Solo se añade lo nuevo. El archivo se borra del servidor al terminar.</p>
+<p>También entran los libros abiertos sin subrayados. Se añade lo nuevo y se actualiza el porcentaje leído. El archivo se borra del servidor al terminar.</p>
 <script>
 const archivo = document.getElementById("archivo"), estado = document.getElementById("estado");
 archivo.onchange = async () => {
