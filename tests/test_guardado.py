@@ -212,13 +212,14 @@ def base_kobo(ruta, marcas):
     with closing(sqlite3.connect(ruta)) as db, db:
         db.executescript("""
             CREATE TABLE content (ContentID TEXT, Title TEXT, Attribution TEXT, VolumeIndex INT,
-                LastTimeStartedReading TEXT, LastTimeFinishedReading TEXT);
+                LastTimeStartedReading TEXT, LastTimeFinishedReading TEXT,
+                ContentType INT, ReadStatus INT, ___PercentRead INT);
             CREATE TABLE Bookmark (BookmarkID TEXT, VolumeID TEXT, ContentID TEXT, Text TEXT,
                 Annotation TEXT, DateCreated TEXT, ChapterProgress REAL, Hidden BOOL);
             INSERT INTO content VALUES ('libro-1', 'Momo', 'Michael Ende', -1,
-                '2026-03-01T10:00:00Z', NULL);
-            INSERT INTO content VALUES ('libro-1!a.xhtml', 'a.xhtml', NULL, 0, NULL, NULL);
-            INSERT INTO content VALUES ('libro-1!a.xhtml-1', 'La ciudad', NULL, 0, NULL, NULL);
+                '2026-03-01T10:00:00Z', NULL, 6, 1, 40);
+            INSERT INTO content VALUES ('libro-1!a.xhtml', 'a.xhtml', NULL, 0, NULL, NULL, 9, 0, 0);
+            INSERT INTO content VALUES ('libro-1!a.xhtml-1', 'La ciudad', NULL, 0, NULL, NULL, 9, 0, 0);
         """)
         db.executemany("INSERT INTO Bookmark VALUES (?, 'libro-1', 'libro-1!a.xhtml', ?, ?, "
                        "'2026-12-26', ?, 'false')", marcas)
@@ -283,3 +284,21 @@ def test_kobo_respeta_lo_escrito_a_mano(cliente, almacen, tmp_path):
     assert "## Mis notas\n\nMe encantó\n\n## Subrayados\n\n### La ciudad" in f["cuerpo"]
     with pytest.raises(ValueError):
         almacen.actualizar(f["id"], terminado="ayer")
+
+
+def test_kobo_libros_terminados_sin_subrayados(cliente, almacen, tmp_path):
+    ruta = base_kobo(tmp_path / "k.sqlite", [])
+    with closing(sqlite3.connect(ruta)) as db, db:
+        for id_, titulo, situacion, porcentaje in (("t", "Terminado", 2, 100), ("c", "Casi", 1, 93),
+                                                   ("m", "A medias", 1, 89), ("n", "Sin abrir", 0, 0)):
+            db.execute("INSERT INTO content VALUES (?, ?, 'Ana', -1, NULL, NULL, 6, ?, ?)",
+                       (id_, titulo, situacion, porcentaje))
+    r = subir(cliente, gzip.compress(ruta.read_bytes()))
+    assert r.json()["mensaje"] == "No hay subrayados nuevos. Libros terminados sin subrayados: 2."
+    assert {f["titulo"] for f in almacen.todas()} == {"Terminado", "Casi"}
+
+    # Una ficha borrada no vuelve.
+    for f in almacen.todas():
+        (almacen.fichas / f"{f['id']}.md").unlink()
+    subir(cliente, gzip.compress(ruta.read_bytes()))
+    assert almacen.todas() == []
