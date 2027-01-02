@@ -110,7 +110,9 @@ La lista entre las dos marcas se rehace; lo demás de esa ficha es tuyo.
 
 Con `DEEPSEEK_API_KEY` en `secrets.env`, cada cosa que lleva 10 minutos en la bandeja
 (`AGENTE_MINUTOS` lo cambia) se manda a DeepSeek una vez. Pone título, tipo, etiquetas
-y una descripción, o pasa una frase suelta a su nota. Si duda, la deja en la bandeja.
+y una descripción, o pasa una frase suelta a su nota. Si duda (qué es, o cuál de dos
+personas con el mismo nombre lo recomendó), no elige: deja la pregunta en
+`listas/Preguntas.md` y Claude te la hace la próxima vez que hablen del alijo.
 No borra lo que escribiste; si cambia un título apuntado a mano, deja el original
 dentro de la ficha.
 

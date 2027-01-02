@@ -290,6 +290,8 @@ class Almacen:
                 meta["estado"] = estado
             if recomendado_por:
                 meta["recomendado_por"] = self.persona_canonica(recomendado_por)
+                if (meta.get("duda") or {}).get("campo") == "recomendado_por":
+                    del meta["duda"]
             if tags is not None:
                 meta["tags"] = list(dict.fromkeys([*f["tags"], *map(_una_linea, tags)]))
             if procesado is not None:

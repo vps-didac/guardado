@@ -32,7 +32,15 @@ def construir(fichas: list[dict]) -> dict[str, list[dict]]:
             listas[f"Hecho - {slug(f['tipo'])}"].append(f)
         if not f["procesado"]:
             listas["Bandeja"].append(f)
+        if isinstance(f["meta"].get("duda"), dict):
+            listas["Preguntas"].append(f)
     return listas
+
+
+def _pregunta(f: dict) -> str:
+    duda = f["meta"]["duda"]
+    opciones = " / ".join(map(str, duda.get("opciones") or []))
+    return f"\n    - {duda.get('pregunta', '')}" + (f" ({opciones})" if opciones else "")
 
 
 def _es_generada(ruta) -> bool:
@@ -84,7 +92,8 @@ def regenerar(almacen: Almacen) -> None:
         fichas_todas = almacen.todas()
         _personas(almacen, fichas_todas)
         listas = construir(fichas_todas)
-        textos = {f"{nombre}.md": "\n".join([MARCA, f"# {nombre}", "", *(_linea(f, almacen.prefijo) for f in fichas), ""])
+        textos = {f"{nombre}.md": "\n".join([MARCA, f"# {nombre}", "", *(_linea(f, almacen.prefijo) + (_pregunta(f) if nombre == "Preguntas" else "")
+                                     for f in fichas), ""])
                   for nombre, fichas in listas.items()}
         for nombre, texto in textos.items():
             ruta = carpeta / nombre
