@@ -51,6 +51,15 @@ def clave_enlace(url: str) -> str:
     return urlunsplit(("https", host, p.path.rstrip("/"), urlencode(sorted(query)), ""))
 
 
+# La línea que enlaza una ficha con la persona que la recomendó.
+LINEA_PERSONA = re.compile(r"(?m)^Recomendado por \[\[[^\]\n]*personas/[^\]\n]*\]\]\n?")
+
+
+def nombre_archivo(persona: str) -> str:
+    """El nombre de la persona, sin lo que Obsidian o Windows no admiten en un archivo."""
+    return " ".join(re.sub(r'[\[\]#^|\\/:*?"<>]', " ", str(persona)).split()).strip(". ")[:60]
+
+
 def escribir(ruta: Path, contenido: str) -> None:
     """Escritura atómica: Syncthing nunca ve un archivo a medias."""
     ruta.parent.mkdir(parents=True, exist_ok=True)
@@ -72,6 +81,7 @@ class Almacen:
         self.prefijo = f"{prefijo.strip('/')}/" if prefijo.strip("/") else ""
         self.fichas = self.raiz / "fichas"
         self.imagenes = self.raiz / "imagenes"
+        self.personas = self.raiz / "personas"
         self.fichas.mkdir(parents=True, exist_ok=True)
         self.imagenes.mkdir(parents=True, exist_ok=True)
         self.cerrojo = threading.RLock()
@@ -163,6 +173,54 @@ class Almacen:
         resultados.sort(key=lambda r: r[0], reverse=True)   # estable: ya van por fecha
         return [f for _, f in resultados[:limite]]
 
+    def nombres_de_personas(self) -> list[str]:
+        """Quien tiene ficha en personas/ o aparece en algún «recomendado por»."""
+        vistos = {}
+        for p in sorted(self.personas.glob("*.md")):
+            if not p.name.startswith(".") and ".sync-conflict-" not in p.name:
+                vistos[normaliza(p.stem)] = p.stem
+        for f in self.todas():
+            nombre = nombre_archivo(f["recomendado_por"])
+            if nombre:
+                vistos.setdefault(normaliza(nombre), nombre)
+        return list(vistos.values())
+
+    def persona_canonica(self, nombre: str, conocidas: list[str] | None = None) -> str:
+        """'mario serrano' -> 'Mario Serrano' si ya se le conoce así."""
+        nombre = nombre_archivo(nombre)
+        if not nombre:
+            return ""
+        if conocidas is None:
+            conocidas = self.nombres_de_personas()
+        return next((n for n in conocidas if normaliza(n) == normaliza(nombre)), nombre)
+
+    def enlace_persona(self, nombre: str) -> str:
+        # Con un punto en el nombre, Obsidian necesita la extensión.
+        extension = ".md" if "." in nombre else ""
+        return f"[[{self.prefijo}personas/{nombre}{extension}|{nombre}]]"
+
+    def con_persona(self, meta: dict, cuerpo: str, conocidas: list[str] | None = None) -> str:
+        """El cuerpo con el enlace a quien lo recomendó, debajo del título."""
+        nombre = self.persona_canonica(meta.get("recomendado_por") or "", conocidas)
+        if not nombre:
+            return cuerpo
+        linea = f"Recomendado por {self.enlace_persona(nombre)}\n"
+        if LINEA_PERSONA.search(cuerpo):
+            return LINEA_PERSONA.sub(lambda _: linea, cuerpo, count=1)
+        titulo = re.search(r"(?m)^# .+$", cuerpo)
+        if not titulo:
+            return f"{linea}\n{cuerpo}"
+        resto = cuerpo[titulo.end():].lstrip("\n")
+        return f"{cuerpo[:titulo.end()]}\n\n{linea}\n{resto}"
+
+    def enlazar_personas(self) -> None:
+        """Para lo escrito a mano o guardado antes de que hubiera fichas de persona."""
+        with self.cerrojo:
+            conocidas = self.nombres_de_personas()
+            for f in self.todas():
+                if self.con_persona(f["meta"], f["cuerpo"], conocidas).rstrip() != f["cuerpo"].rstrip():
+                    self._volcar(f["id"], f["meta"], f["cuerpo"])
+
     def nota_por_titulo(self, titulo: str) -> dict | None:
         buscado = normaliza(_una_linea(titulo))
         return next((f for f in self.todas()
@@ -173,6 +231,7 @@ class Almacen:
     def _volcar(self, id_: str, meta: dict, cuerpo: str) -> None:
         ordenado = {k: meta[k] for k in _CAMPOS if k in meta}
         ordenado.update({k: v for k, v in meta.items() if k not in ordenado})
+        cuerpo = self.con_persona(meta, cuerpo)
         cabecera = yaml.safe_dump(ordenado, allow_unicode=True, sort_keys=False,
                                   default_flow_style=False, width=1000)
         escribir(self.fichas / f"{id_}.md", f"---\n{cabecera}---\n{cuerpo.rstrip()}\n")
@@ -193,7 +252,7 @@ class Almacen:
             if enlace:
                 meta["enlace"] = enlace
             if recomendado_por:
-                meta["recomendado_por"] = _una_linea(recomendado_por)
+                meta["recomendado_por"] = self.persona_canonica(recomendado_por)
             if tags:
                 meta["tags"] = [_una_linea(t) for t in tags]
             if imagen:
@@ -230,7 +289,9 @@ class Almacen:
             if estado:
                 meta["estado"] = estado
             if recomendado_por:
-                meta["recomendado_por"] = _una_linea(recomendado_por)
+                meta["recomendado_por"] = self.persona_canonica(recomendado_por)
+                if (meta.get("duda") or {}).get("campo") == "recomendado_por":
+                    del meta["duda"]
             if tags is not None:
                 meta["tags"] = list(dict.fromkeys([*f["tags"], *map(_una_linea, tags)]))
             if procesado is not None:
@@ -279,7 +340,7 @@ class Almacen:
             f = self.leer(id_)
             if f["procesado"] or f["imagen"] or f["enlace"] or f["tipo"] in ("nota", "lectura"):
                 raise ValueError("Solo se puede pasar a nota texto suelto que siga en la bandeja")
-            cuerpo = re.sub(r"\A\s*# .+\n?", "", f["cuerpo"]).strip()
+            cuerpo = re.sub(r"\A\s*# .+\n?", "", LINEA_PERSONA.sub("", f["cuerpo"])).strip()
             destino, _ = self.anotar(nota, texto.strip() or cuerpo or f["titulo"], contexto)
             papelera = self.raiz / "papelera"
             papelera.mkdir(exist_ok=True)

@@ -101,19 +101,26 @@ sin configurar nada.
 - «Revisa la bandeja»: ordena lo apuntado sin chat (Atajo o la página `/apuntar`).
 - «Procesa lo nuevo»: completa título, tipo, etiquetas y describe las imágenes.
 
+## Personas
+
+Lo que lleva `recomendado_por` enlaza a `Alijo/personas/<nombre>.md`, que se crea sola.
+La lista entre las dos marcas se rehace; lo demás de esa ficha es tuyo.
+
 ## Agente de la bandeja
 
 Con `DEEPSEEK_API_KEY` en `secrets.env`, cada cosa que lleva 10 minutos en la bandeja
 (`AGENTE_MINUTOS` lo cambia) se manda a DeepSeek una vez. Pone título, tipo, etiquetas
-y una descripción, o pasa una frase suelta a su nota. Si duda, la deja en la bandeja.
+y una descripción, o pasa una frase suelta a su nota. Si duda (qué es, o cuál de dos
+personas con el mismo nombre lo recomendó), no elige: deja la pregunta en
+`listas/Preguntas.md` y Claude te la hace la próxima vez que hablen del alijo.
 No borra lo que escribiste; si cambia un título apuntado a mano, deja el original
 dentro de la ficha.
 
 - **Ver qué ha hecho:** `Alijo/Registro del agente.md`.
 - **Deshacer:** «deshaz lo último del agente» a Claude. Si la ficha ha cambiado
   después, no la toca.
-- **Qué sale del VPS:** la ficha (texto e imagen), las reglas, los tipos y los títulos
-  de las notas que crecen. DeepSeek guarda los datos en China y su política permite
+- **Qué sale del VPS:** la ficha (texto e imagen), las reglas, los tipos, los títulos
+  de las notas que crecen y los nombres de quienes recomiendan. DeepSeek guarda los datos en China y su política permite
   entrenar con ellos.
 - **Apagarlo:** vacía `DEEPSEEK_API_KEY` y ejecuta `./deploy.sh`.
 

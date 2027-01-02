@@ -10,6 +10,10 @@ REGLAS = """## Formato
   y, si los hay, enlace, recomendado_por, tags, imagen) y el título en `# `.
 - `papelera/`: fichas de la bandeja que se pasaron a una nota. Se puede vaciar.
 - `imagenes/`: las imágenes, enlazadas desde su ficha.
+- `personas/`: una ficha por persona que recomienda algo. Lo que hay entre las marcas se
+  rehace solo; fuera de ellas se puede escribir. Se usa el nombre completo para no
+  confundir a dos personas: si alguien dice solo un nombre
+  que comparten varias, se pregunta cuál.
 - `listas/`: índices que se generan solos a partir de las fichas. Se pueden borrar.
 - Estados: pendiente, en curso, hecho, recuerdo.
 

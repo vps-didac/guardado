@@ -61,7 +61,7 @@ def test_recomendacion_a_mano(almacen):
     assert mensaje == "Al alijo: La llegada"
     assert (f["tipo"], f["estado"], f["procesado"]) == ("película", "pendiente", False)
     assert f["id"] in lista(almacen, "Pendientes - pelicula")
-    assert "La llegada" in lista(almacen, "Recomendado por chemi")
+    assert "La llegada" in persona(almacen, "Chemi")
     assert almacen.buscar("linguistica chemi")[0]["id"] == f["id"]
 
 
@@ -172,7 +172,8 @@ def rpc(cliente, metodo, params):
 def test_claude_por_mcp(cliente, almacen):
     nombres = {t["name"] for t in rpc(cliente, "tools/list", {})["tools"]}
     assert nombres == {"anotar", "pasar_a_nota", "guardar", "buscar", "leer", "actualizar", "sin_procesar", "tipos",
-                       "cambios_del_agente", "deshacer_agente"}
+                       "cambios_del_agente", "deshacer_agente",
+                       "dudas_pendientes", "resolver_duda"}
     r = rpc(cliente, "tools/call", {"name": "guardar", "arguments": {"titulo": "Heat", "tipo": "película"}})
     assert not r.get("isError")
     _, f = acciones.guardar(almacen, imagen=png(), nota="meme")
@@ -426,6 +427,7 @@ def test_agente_si_no_sirve_se_queda_en_la_bandeja(almacen, monkeypatch, datos):
     agente.pasada(almacen, "k", 0)
     g = almacen.leer(f["id"])
     assert (g["titulo"], g["procesado"], g["meta"]["agente"]) == ("algo raro", False, "dudoso")
+    assert agente.dudas(almacen)
     assert g["cuerpo"] == f["cuerpo"] and agente.cambios(almacen) == []
 
 
@@ -448,3 +450,82 @@ def test_agente_peticion(almacen, monkeypatch):
     assert agente.pasada(almacen, "sk-prueba", 0) == 1
     assert visto["auth"] == "Bearer sk-prueba" and visto["model"] == "deepseek-flash"
     assert visto["messages"][1]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+
+
+def persona(almacen, nombre):
+    return (almacen.raiz / "personas" / f"{nombre}.md").read_text(encoding="utf-8")
+
+
+def test_ficha_por_persona(almacen):
+    _, f = acciones.guardar(almacen, titulo="Hail Mary", tipo="libro", recomendado_por="Mario Serrano")
+    _, g = acciones.guardar(almacen, titulo="Dune", tipo="libro", recomendado_por="mario serrano")
+    assert g["recomendado_por"] == "Mario Serrano"
+    assert "Recomendado por [[personas/Mario Serrano|Mario Serrano]]" in f["cuerpo"]
+    ruta = almacen.personas / "Mario Serrano.md"
+    ruta.write_text(persona(almacen, "Mario Serrano") + "\nLe gusta la ciencia ficción.\n", encoding="utf-8")
+    almacen.actualizar(f["id"], estado="hecho", recomendado_por="Mario Gómez")
+    listas.regenerar(almacen)
+    suya = persona(almacen, "Mario Serrano")
+    assert "Dune" in suya and "Hail Mary" not in suya and "Le gusta la ciencia ficción." in suya
+    assert "Hail Mary]] (" in persona(almacen, "Mario Gómez")
+    cuerpo = almacen.leer(f["id"])["cuerpo"]
+    assert cuerpo.count("Recomendado por") == 1 and "Mario Gómez" in cuerpo
+    assert not list((almacen.raiz / "listas").glob("Recomendado*"))
+
+
+def test_persona_en_fichas_escritas_a_mano(almacen):
+    ruta = almacen.fichas / "2026-12-26-x.md"
+    ruta.write_text("---\ntipo: libro\nrecomendado_por: Sonnet 5.6\n---\n# X\n\nmío\n", encoding="utf-8")
+    listas.regenerar(almacen)
+    texto = ruta.read_text(encoding="utf-8")
+    assert "[[personas/Sonnet 5.6.md|Sonnet 5.6]]" in texto and "mío" in texto
+    listas.regenerar(almacen)
+    assert ruta.read_text(encoding="utf-8") == texto
+
+
+def test_agente_apunta_quien_lo_recomienda(almacen, monkeypatch):
+    f = apuntar(almacen, compartido="amanecer rojo recomendado por mario serrano")
+    responde(monkeypatch, {"accion": "completar", "titulo": "Amanecer Rojo", "tipo": "libro",
+                           "recomendado_por": "Mario Serrano"})
+    agente.pasada(almacen, "k", 0)
+    assert almacen.leer(f["id"])["recomendado_por"] == "Mario Serrano"
+    assert "Amanecer Rojo" in persona(almacen, "Mario Serrano")
+    agente.deshacer(almacen)
+    assert almacen.leer(f["id"])["recomendado_por"] == ""
+    assert "Amanecer" not in persona(almacen, "Mario Serrano").split("Me ha recomendado")[1]
+
+
+@pytest.mark.parametrize("dicho", ["Mario", "Mario Serrano"])
+def test_agente_pregunta_entre_dos_marios(almacen, monkeypatch, dicho):
+    for quien in ("Mario Gómez", "Mario Serrano"):
+        acciones.guardar(almacen, titulo=quien, tipo="libro", recomendado_por=quien, procesado=True)
+    f = apuntar(almacen, compartido="hail mary recomendado por mario")
+    responde(monkeypatch, {"accion": "completar", "titulo": "Hail Mary", "tipo": "libro",
+                           "recomendado_por": dicho})
+    agente.pasada(almacen, "k", 0)
+    g = almacen.leer(f["id"])
+    assert g["procesado"] and g["recomendado_por"] == ""
+    [d] = agente.dudas(almacen)
+    assert d["opciones"] and set(d["opciones"]) == {"Mario Gómez", "Mario Serrano"}
+    assert "¿Quién te recomendó «Hail Mary»?" in lista(almacen, "Preguntas")
+    agente.resolver(almacen, f["id"], "mario serrano")
+    assert almacen.leer(f["id"])["recomendado_por"] == "Mario Serrano"
+    assert agente.dudas(almacen) == []
+    assert not (almacen.raiz / "listas" / "Preguntas.md").exists()
+
+
+def test_agente_si_solo_hay_uno_es_ese(almacen, monkeypatch):
+    acciones.guardar(almacen, titulo="x", tipo="libro", recomendado_por="Mario Serrano", procesado=True)
+    f = apuntar(almacen, compartido="dune recomendado por mario")
+    responde(monkeypatch, {"accion": "completar", "titulo": "Dune", "tipo": "libro",
+                           "recomendado_por": "Mario"})
+    agente.pasada(almacen, "k", 0)
+    assert almacen.leer(f["id"])["recomendado_por"] == "Mario Serrano"
+
+
+def test_agente_apunta_la_pregunta_cuando_duda(almacen, monkeypatch):
+    f = apuntar(almacen, compartido="lo de ayer")
+    responde(monkeypatch, {"accion": "dudar", "pregunta": "¿Qué es?", "opciones": ["peli", "libro"]})
+    agente.pasada(almacen, "k", 0)
+    [d] = agente.dudas(almacen)
+    assert (d["id"], d["pregunta"], d["opciones"]) == (f["id"], "¿Qué es?", ["peli", "libro"])
