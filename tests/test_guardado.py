@@ -1,5 +1,6 @@
 import gzip
 import io
+import json
 import sqlite3
 import time
 from contextlib import closing
@@ -10,7 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from PIL import Image
 from starlette.testclient import TestClient
 
-from guardado import acciones, enlaces, listas
+from guardado import acciones, agente, enlaces, listas
 from guardado.acceso import Verificador
 from guardado.app import NUEVA, crear_app
 from guardado.fichas import Almacen, clave_enlace
@@ -170,7 +171,8 @@ def rpc(cliente, metodo, params):
 
 def test_claude_por_mcp(cliente, almacen):
     nombres = {t["name"] for t in rpc(cliente, "tools/list", {})["tools"]}
-    assert nombres == {"anotar", "pasar_a_nota", "guardar", "buscar", "leer", "actualizar", "sin_procesar", "tipos"}
+    assert nombres == {"anotar", "pasar_a_nota", "guardar", "buscar", "leer", "actualizar", "sin_procesar", "tipos",
+                       "cambios_del_agente", "deshacer_agente"}
     r = rpc(cliente, "tools/call", {"name": "guardar", "arguments": {"titulo": "Heat", "tipo": "película"}})
     assert not r.get("isError")
     _, f = acciones.guardar(almacen, imagen=png(), nota="meme")
@@ -341,3 +343,108 @@ def test_pagina_apuntar(cliente):
     r = cliente.post("/api/guardar", data={"compartido": "x"},
                      headers={**persona, "Origin": "https://mala.example"})
     assert r.status_code == 403
+
+
+def apuntar(almacen, **datos):
+    return acciones.guardar(almacen, **datos)[1]
+
+
+def responde(monkeypatch, datos):
+    pedidos = []
+
+    def falso(clave, mensajes):
+        pedidos.append(mensajes)
+        if isinstance(datos, Exception):
+            raise datos
+        return datos
+
+    monkeypatch.setattr(agente, "pedir", falso)
+    return pedidos
+
+
+def test_agente_completa_y_deshace(almacen, monkeypatch):
+    f = apuntar(almacen, compartido="la de los aliens que hablan")
+    ruta = almacen.fichas / f"{f['id']}.md"
+    antes = ruta.read_text(encoding="utf-8")
+    pedidos = responde(monkeypatch, {"accion": "completar", "titulo": "La llegada",
+                                     "tipo": "Pelicula", "tags": ["scifi"], "descripcion": "Cine."})
+    assert agente.pasada(almacen, "k", 3600) == 0               # recién apuntado: espera
+    assert agente.pasada(almacen, "k", 0) == 1
+    g = almacen.leer(f["id"])
+    assert (g["titulo"], g["tipo"], g["procesado"]) == ("La llegada", "película", True)
+    assert "Apuntado como: la de los aliens que hablan" in g["cuerpo"] and "> Cine." in g["cuerpo"]
+    assert "La llegada" in (almacen.raiz / agente.NOTA_REGISTRO).read_text(encoding="utf-8")
+    assert agente.pasada(almacen, "k", 0) == 0 and len(pedidos) == 1
+    assert agente.deshacer(almacen).startswith("Deshecho")
+    assert ruta.read_text(encoding="utf-8") == antes.replace("\n---\n", "\nagente: deshecho\n---\n", 1)
+    assert f["titulo"] in lista(almacen, "Bandeja")
+    assert agente.pasada(almacen, "k", 0) == 0                  # no vuelve a por ella
+    with pytest.raises(ValueError):
+        agente.deshacer(almacen)
+
+
+def test_agente_no_deshace_sobre_cambios_tuyos(almacen, monkeypatch):
+    f = apuntar(almacen, compartido="dune")
+    responde(monkeypatch, {"accion": "completar", "titulo": "Dune", "tipo": "libro"})
+    agente.pasada(almacen, "k", 0)
+    almacen.actualizar(f["id"], anadir_nota="lo he tocado")
+    with pytest.raises(ValueError):
+        agente.deshacer(almacen)
+    assert "lo he tocado" in almacen.leer(f["id"])["cuerpo"]
+
+
+@pytest.mark.parametrize("ya_existe", [False, True])
+def test_agente_pasa_a_nota_y_deshace(almacen, monkeypatch, ya_existe):
+    if ya_existe:
+        almacen.anotar("Frases de cuñao", "otra")
+    f = apuntar(almacen, compartido="eso lo arreglo yo, en el bar")
+    responde(monkeypatch, {"accion": "pasar_a_nota", "nota": "Frases de cuñao",
+                           "texto": "eso lo arreglo yo", "contexto": "en el bar"})
+    agente.pasada(almacen, "k", 0)
+    nota = almacen.nota_por_titulo("frases de cuñao")
+    assert "- eso lo arreglo yo — _en el bar_" in nota["cuerpo"]
+    almacen.anotar("Frases de cuñao", "una posterior")
+    agente.deshacer(almacen)
+    cuerpo = almacen.leer(nota["id"])["cuerpo"]
+    assert "arreglo" not in cuerpo and "una posterior" in cuerpo
+    assert almacen.leer(f["id"])["procesado"] is False
+    assert not (almacen.raiz / "papelera" / f"{f['id']}.md").exists()
+
+
+def test_agente_no_reescribe_tus_palabras(almacen, monkeypatch):
+    apuntar(almacen, compartido="separar la obra del artista")
+    responde(monkeypatch, {"accion": "pasar_a_nota", "nota": "Citas", "texto": "Otra cosa inventada"})
+    agente.pasada(almacen, "k", 0)
+    assert "- separar la obra del artista" in almacen.nota_por_titulo("citas")["cuerpo"]
+
+
+@pytest.mark.parametrize("datos", [{"accion": "dudar"}, {"accion": "borrar"}, ValueError("roto"),
+                                   {"accion": "completar", "titulo": "x", "tipo": "inventado"}])
+def test_agente_si_no_sirve_se_queda_en_la_bandeja(almacen, monkeypatch, datos):
+    f = apuntar(almacen, compartido="algo raro")
+    responde(monkeypatch, datos)
+    agente.pasada(almacen, "k", 0)
+    g = almacen.leer(f["id"])
+    assert (g["titulo"], g["procesado"], g["meta"]["agente"]) == ("algo raro", False, "dudoso")
+    assert g["cuerpo"] == f["cuerpo"] and agente.cambios(almacen) == []
+
+
+def test_agente_api_caida_reintenta_luego(almacen, monkeypatch):
+    f = apuntar(almacen, compartido="algo")
+    responde(monkeypatch, agente.Reintentar("HTTP 503"))
+    assert agente.pasada(almacen, "k", 0) == 0
+    assert "agente" not in almacen.leer(f["id"])["meta"]
+
+
+def test_agente_peticion(almacen, monkeypatch):
+    apuntar(almacen, imagen=png(), nota="gato")
+    visto = {}
+
+    def falso(pet, timeout):
+        visto.update(json.loads(pet.data), auth=pet.get_header("Authorization"))
+        return io.BytesIO(json.dumps({"choices": [{"message": {"content": '{"accion": "dudar"}'}}]}).encode())
+
+    monkeypatch.setattr(agente.urllib.request, "urlopen", falso)
+    assert agente.pasada(almacen, "sk-prueba", 0) == 1
+    assert visto["auth"] == "Bearer sk-prueba" and visto["model"] == "deepseek-flash"
+    assert visto["messages"][1]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
