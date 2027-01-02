@@ -14,6 +14,7 @@ REGLAS = """## Formato
   rehace solo; fuera de ellas se puede escribir. Se usa el nombre completo para no
   confundir a dos personas: si alguien dice solo un nombre
   que comparten varias, se pregunta cuál.
+- `.web/`: lo propio de la web (orden de la cola y portadas). No son notas.
 - `listas/`: índices que se generan solos a partir de las fichas. Se pueden borrar.
 - Estados: pendiente, en curso, hecho, recuerdo.
 
@@ -30,6 +31,7 @@ La persona no tiene que acordarse: decide quien guarda, salvo que ella diga dón
 - Subrayados y notas de lectura: una ficha de tipo `lectura` por libro, que crece,
   con las propiedades `empezado`, `terminado` y `leido` (porcentaje), una sección «Mis notas» (lo que
   opina la persona) y otra «Subrayados» (citas del libro).
+  Si la persona dice por dónde va un libro, se apunta en `leido` (y `empezado` o `terminado`).
   Los del Kobo entran solos desde la página /kobo. Los de papel u otro lector
   (p. ej. una foto de la página) se añaden con actualizar a la ficha de ese libro,
   buscándola antes; se guarda el texto, no la foto. Si una frase sirve para

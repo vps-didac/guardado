@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from PIL import Image
 from starlette.testclient import TestClient
 
-from guardado import acciones, agente, enlaces, listas
+from guardado import acciones, agente, enlaces, listas, web
 from guardado.acceso import Verificador
 from guardado.app import NUEVA, crear_app
 from guardado.fichas import Almacen, clave_enlace
@@ -529,3 +529,60 @@ def test_agente_apunta_la_pregunta_cuando_duda(almacen, monkeypatch):
     agente.pasada(almacen, "k", 0)
     [d] = agente.dudas(almacen)
     assert (d["id"], d["pregunta"], d["opciones"]) == (f["id"], "¿Qué es?", ["peli", "libro"])
+
+
+YO = {"Cf-Access-Jwt-Assertion": token(email="yo@example.com")}
+
+
+def test_web_junta_el_libro_y_no_toca_las_notas(cliente, almacen):
+    quiero = almacen.crear("Dune", tipo="libro", procesado=True)
+    otro = almacen.crear("Momo", tipo="libro", procesado=True)
+    lectura = almacen.crear("Dune", tipo="lectura", estado="recuerdo", procesado=True)
+    almacen.actualizar(lectura["id"], leido=40, autor="Frank Herbert", mis_notas="Me gusta")
+    antes = {p.name: p.read_bytes() for p in almacen.fichas.glob("*.md")}
+
+    libros = {b["titulo"]: b for b in cliente.get("/api/biblioteca", headers=YO).json()["libros"]}
+    assert libros["Dune"]["id"] == quiero["id"]
+    assert (libros["Dune"]["situacion"], libros["Dune"]["leido"]) == ("leyendo", 40)
+    assert set(libros["Dune"]["fichas"]) == {quiero["id"], lectura["id"]}
+    assert libros["Momo"]["situacion"] == "pendiente"
+
+    r = cliente.post("/api/orden", json={"ids": [otro["id"], quiero["id"]]}, headers=YO)
+    assert r.status_code == 200
+    ids = [b["id"] for b in cliente.get("/api/biblioteca", headers=YO).json()["libros"]]
+    assert ids == [otro["id"], quiero["id"]]
+    assert {p.name: p.read_bytes() for p in almacen.fichas.glob("*.md")} == antes
+    assert "Alijo" in cliente.get("/", headers=YO).text
+
+
+def test_web_cerrada_y_sin_peticiones_ajenas(cliente, almacen):
+    for ruta in ("/", "/api/biblioteca", "/portadas/dune", "/imagenes/x.jpg"):
+        assert cliente.get(ruta).status_code == 401
+    ajena = {**YO, "Origin": "https://otra.example"}
+    assert cliente.post("/api/orden", json={"ids": []}, headers=ajena).status_code == 400
+    assert cliente.post("/api/orden", data={"ids": "x"}, headers=YO).status_code == 400
+    (almacen.raiz / "secreto.jpg").write_bytes(b"x")
+    assert cliente.get("/imagenes/..%2Fsecreto.jpg", headers=YO).status_code == 404
+    assert cliente.get("/portadas/..%2Fsecreto", headers=YO).status_code == 404
+
+
+def test_portadas_y_otra_portada(cliente, almacen, monkeypatch):
+    def bajar(url):
+        if "search.json" in url:
+            return json.dumps({"docs": [{"cover_i": 1, "editions": {"docs": [
+                {"cover_i": 2, "language": ["spa"]}]}}]}).encode()
+        return b"\xff\xd8" + (b"2" if "/2-M" in url else b"1") * 3000
+
+    monkeypatch.setattr(web, "_bajar", bajar)
+    f = almacen.crear("Dune", tipo="libro", procesado=True)
+    web.portadas_pendientes(almacen)
+    assert cliente.get("/portadas/dune", headers=YO).content[2:3] == b"2"   # la española
+    assert cliente.post("/api/portada", json={"id": f["id"]}, headers=YO).status_code == 200
+    assert cliente.get("/portadas/dune", headers=YO).content[2:3] == b"1"
+
+
+def test_porcentaje_por_mcp(almacen):
+    f = almacen.crear("Dune", tipo="libro", procesado=True)
+    assert almacen.actualizar(f["id"], leido=55)["meta"]["leido"] == 55
+    with pytest.raises(ValueError):
+        almacen.actualizar(f["id"], leido=120)

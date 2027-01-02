@@ -274,7 +274,7 @@ class Almacen:
 
     def actualizar(self, id_: str, *, titulo="", tipo="", estado="", recomendado_por="",
                    tags=None, anadir_nota="", procesado=None, empezado="", terminado="",
-                   mis_notas="") -> dict:
+                   mis_notas="", autor="", leido=None) -> dict:
         """Cambia solo lo que se pasa. Nunca borra texto ni campos escritos a mano."""
         if estado and estado not in ESTADOS:
             raise ValueError(f"estado debe ser uno de: {', '.join(ESTADOS)}")
@@ -303,6 +303,12 @@ class Almacen:
                 else:
                     cuerpo = f"{linea}\n\n{cuerpo}"
             meta.update(fechas)
+            if autor:
+                meta["autor"] = _una_linea(autor)
+            if leido is not None:
+                if not 0 <= leido <= 100:
+                    raise ValueError("leido va de 0 a 100")
+                meta["leido"] = leido
             if mis_notas.strip():
                 # Al final de «Mis notas», que va antes de los subrayados.
                 antes, marca, despues = re.split(r"(?m)^(## Subrayados)$", cuerpo, maxsplit=1) \

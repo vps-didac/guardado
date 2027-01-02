@@ -9,11 +9,20 @@ iPhone: Atajo ──┐  Cloudflare Access   ┌──────────�
 Claude ─────────┘                      └──────────┘      fichas/ imagenes/ listas/
 ```
 
+## La web
+
+`https://guardado.thehashcode.org/` enseña los libros (leyendo, quiero leer, leídos),
+lo pendiente, las notas y un buscador. Lee los `.md` en cada visita, así que lo que
+escribas en Obsidian sale al volver a la página. No modifica ninguna nota: solo
+guarda en `.web/` el orden de «Quiero leer» y las portadas (de Open Library, a donde
+solo salen título y autor).
+
 ## Qué mirar al revisar
 
 | Archivo | Qué hace |
 |---|---|
 | `guardado/fichas.py` | Leer, escribir y buscar fichas |
+| `guardado/web.py`, `web.html` | La web de lectura |
 | `guardado/listas.py` | Genera `listas/` (solo pisa lo que generó él) |
 | `guardado/acciones.py` | Guardar: duplicados, título, imagen |
 | `guardado/kobo.py` | Importa los subrayados del Kobo y sirve la página `/kobo` |

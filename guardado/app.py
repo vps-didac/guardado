@@ -13,9 +13,9 @@ from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse
 
-from . import acciones, agente, apuntar, kobo, listas
+from . import acciones, agente, apuntar, kobo, listas, web
 from .acceso import SoloAccess, Verificador
 from .fichas import Almacen
 from .reglas import REGLAS
@@ -23,6 +23,9 @@ from .reglas import REGLAS
 log = logging.getLogger("guardado")
 MAX_SUBIDA = 15 * 1024 * 1024
 NUEVA = "Nueva etiqueta…"
+# La página pinta texto que viene de webs y mensajes: que no pueda cargar nada de fuera.
+CSP = ("default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; "
+       "style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com")
 # KoboReader.sqlite llega comprimido (Cloudflare corta en 100 MB).
 MAX_KOBO = 95 * 1024 * 1024
 MAX_KOBO_ABIERTO = 500 * 1024 * 1024
@@ -110,15 +113,18 @@ def crear_mcp(almacen: Almacen) -> MCPServer:
     def actualizar(id: str, titulo: str = "", tipo: str = "", estado: str = "",
                    recomendado_por: str = "", tags: list[str] | None = None,
                    anadir_nota: str = "", procesado: bool | None = None,
-                   empezado: str = "", terminado: str = "", mis_notas: str = "") -> dict:
+                   empezado: str = "", terminado: str = "", mis_notas: str = "",
+                   autor: str = "", leido: int | None = None) -> dict:
         """Cambia una ficha: marcar como visto (estado='hecho'), etiquetar o completar.
         Las etiquetas y las notas se añaden; no se borra nada.
+        En libros: autor, y leido (porcentaje de 0 a 100) cuando la persona diga por dónde va.
         En las fichas de lectura: empezado y terminado (AAAA-MM-DD), y mis_notas para lo que
         la persona opina o quiere apuntar del libro (anadir_nota queda para citas)."""
         f = almacen.actualizar(id, titulo=titulo, tipo=tipo, estado=estado,
                                recomendado_por=recomendado_por, tags=tags,
                                anadir_nota=anadir_nota, procesado=procesado,
-                               empezado=empezado, terminado=terminado, mis_notas=mis_notas)
+                               empezado=empezado, terminado=terminado, mis_notas=mis_notas,
+                               autor=autor, leido=leido)
         listas.regenerar(almacen)
         return _resumen(f)
 
@@ -163,7 +169,7 @@ def crear_mcp(almacen: Almacen) -> MCPServer:
 
 
 def crear_app(almacen: Almacen, verificador: Verificador, hosts: list[str],
-              clave_agente: str = "", espera_agente: float = 600):
+              clave_agente: str = "", espera_agente: float = 600, portadas: bool = False):
     mcp = crear_mcp(almacen)
 
     @mcp.custom_route("/healthz", methods=["GET"])
@@ -211,6 +217,67 @@ def crear_app(almacen: Almacen, verificador: Verificador, hosts: list[str],
         except ValueError as e:
             return error(str(e))
         return JSONResponse({"mensaje": mensaje, "id": ficha["id"]})
+
+    @mcp.custom_route("/", methods=["GET"])
+    async def pagina_web(_: Request):
+        return HTMLResponse(web.PAGINA.read_text(encoding="utf-8"),
+                            headers={"Content-Security-Policy": CSP, "Cache-Control": "no-cache"})
+
+    @mcp.custom_route("/api/biblioteca", methods=["GET"])
+    async def api_biblioteca(_: Request):
+        datos = await run_in_threadpool(web.biblioteca, almacen)
+        return JSONResponse(datos, headers={"Cache-Control": "no-store"})
+
+    def archivo(ruta: Path | None):
+        if not ruta:
+            return JSONResponse({"mensaje": "No está"}, 404)
+        return FileResponse(ruta, headers={"X-Content-Type-Options": "nosniff",
+                                           "Cache-Control": "private, max-age=86400"})
+
+    @mcp.custom_route("/portadas/{clave}", methods=["GET"])
+    async def portada(request: Request):
+        return archivo(web.ruta_portada(almacen, request.path_params["clave"]))
+
+    @mcp.custom_route("/imagenes/{nombre}", methods=["GET"])
+    async def imagen(request: Request):
+        ruta = almacen.imagenes / Path(request.path_params["nombre"]).name
+        valida = ruta.suffix.lower() in (".jpg", ".jpeg", ".png", ".gif", ".webp")
+        return archivo(ruta if valida and ruta.is_file() else None)
+
+    async def de_la_web(request: Request) -> dict:
+        """El JSON que manda la propia página; ni otra web ni un formulario."""
+        origen = request.headers.get("origin")
+        if origen and urlsplit(origen).netloc != request.headers.get("host"):
+            raise ValueError("petición de otra web")
+        if not request.headers.get("content-type", "").startswith("application/json"):
+            raise ValueError("se esperaba JSON")
+        campos = await request.json()
+        if not isinstance(campos, dict):
+            raise ValueError("el JSON debe ser un objeto")
+        return campos
+
+    @mcp.custom_route("/api/orden", methods=["POST"])
+    async def api_orden(request: Request):
+        try:
+            await run_in_threadpool(web.guardar_orden, almacen, (await de_la_web(request)).get("ids"))
+        except ValueError as e:
+            return JSONResponse({"mensaje": str(e)}, 400)
+        return JSONResponse({"ok": True})
+
+    @mcp.custom_route("/api/portada", methods=["POST"])
+    async def api_portada(request: Request):
+        try:
+            id_ = (await de_la_web(request)).get("id")
+            datos = await run_in_threadpool(web.biblioteca, almacen)
+            libro = next((b for b in datos["libros"] if b["id"] == id_), None)
+            if not libro:
+                return JSONResponse({"mensaje": "Ese libro ya no está"}, 404)
+            ok = await run_in_threadpool(web.buscar_portada, almacen, libro, True)
+        except ValueError as e:
+            return JSONResponse({"mensaje": str(e)}, 400)
+        except OSError:
+            return JSONResponse({"mensaje": "No llego a Open Library. Prueba más tarde."}, 502)
+        return JSONResponse({"mensaje": "Portada cambiada" if ok else "No he encontrado portada"})
 
     @mcp.custom_route("/apuntar", methods=["GET"])
     async def pagina_apuntar(_: Request):
@@ -271,6 +338,14 @@ def crear_app(almacen: Almacen, verificador: Verificador, hosts: list[str],
                     log.exception("No se han podido rehacer las listas")
                 await asyncio.sleep(60)
 
+        async def vestir():
+            while True:
+                try:
+                    await run_in_threadpool(web.portadas_pendientes, almacen)
+                except Exception:
+                    log.exception("No se han podido buscar portadas")
+                await asyncio.sleep(60)
+
         async def ordenar():
             while True:
                 try:
@@ -281,6 +356,8 @@ def crear_app(almacen: Almacen, verificador: Verificador, hosts: list[str],
 
         async with original(a) as estado:
             tareas = [asyncio.create_task(bucle())]
+            if portadas:
+                tareas.append(asyncio.create_task(vestir()))
             if clave_agente:
                 tareas.append(asyncio.create_task(ordenar()))
             try:
@@ -310,7 +387,8 @@ def main() -> None:
     clave = os.environ.get("DEEPSEEK_API_KEY", "").strip()
     log.info("Agente de la bandeja: %s", "activo" if clave else "apagado (sin DEEPSEEK_API_KEY)")
     espera = float(os.environ.get("AGENTE_MINUTOS") or 10) * 60
-    uvicorn.run(crear_app(almacen, verificador, hosts, clave, espera), host="0.0.0.0", port=8080)
+    uvicorn.run(crear_app(almacen, verificador, hosts, clave, espera, portadas=True),
+                host="0.0.0.0", port=8080)
 
 
 if __name__ == "__main__":
