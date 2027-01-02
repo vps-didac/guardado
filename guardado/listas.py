@@ -5,7 +5,7 @@ listas/ no se borra ni se pisa.
 """
 from collections import defaultdict
 
-from .fichas import SIN_TIPO, Almacen, escribir, slug
+from .fichas import SIN_TIPO, Almacen, escribir, nombre_archivo, normaliza, slug
 from .reglas import REGLAS
 
 MARCA = "<!-- generado por guardado: no editar, se rehace solo -->"
@@ -30,8 +30,6 @@ def construir(fichas: list[dict]) -> dict[str, list[dict]]:
             listas["Recuerdos"].append(f)
         elif f["estado"] == "hecho":
             listas[f"Hecho - {slug(f['tipo'])}"].append(f)
-        if f["recomendado_por"]:
-            listas[f"Recomendado por {slug(f['recomendado_por'])}"].append(f)
         if not f["procesado"]:
             listas["Bandeja"].append(f)
     return listas
@@ -44,6 +42,36 @@ def _es_generada(ruta) -> bool:
         return False
 
 
+INICIO = "<!-- recomendaciones: se rehace solo -->"
+FIN = "<!-- fin de recomendaciones -->"
+
+
+def _personas(almacen: Almacen, fichas: list[dict]) -> None:
+    """Una ficha por persona. Solo se rehace lo que hay entre las dos marcas."""
+    suyas = defaultdict(list)
+    for f in fichas:
+        suyas[normaliza(nombre_archivo(f["recomendado_por"]))].append(f)
+    for nombre in almacen.nombres_de_personas():
+        ruta = almacen.personas / f"{nombre}.md"
+        lineas = [f"{_linea({**f, 'recomendado_por': ''}, almacen.prefijo)} · {f['tipo']} · {f['estado']}"
+                  for f in suyas[normaliza(nombre)]]
+        bloque = "\n".join([INICIO, "## Me ha recomendado", "", *lineas, FIN])
+        if not ruta.exists():
+            escribir(ruta, f"# {nombre}\n\n{bloque}\n")
+            continue
+        texto = ruta.read_text(encoding="utf-8").replace("\r\n", "\n")
+        antes, marca, resto = texto.partition(INICIO)
+        _, cierre, despues = resto.partition(FIN)
+        if marca and cierre:
+            nuevo = antes + bloque + despues
+        elif marca or not lineas:
+            continue                                 # marcas rotas a mano: no se toca
+        else:
+            nuevo = f"{texto.rstrip()}\n\n{bloque}\n"
+        if nuevo != texto:
+            escribir(ruta, nuevo)
+
+
 def regenerar(almacen: Almacen) -> None:
     carpeta = almacen.raiz / "listas"
     carpeta.mkdir(exist_ok=True)
@@ -52,7 +80,10 @@ def regenerar(almacen: Almacen) -> None:
         texto_leeme = f"{MARCA}\n# Cómo está organizado el alijo\n\n{REGLAS}\n"
         if not leeme.exists() or (_es_generada(leeme) and leeme.read_text(encoding="utf-8") != texto_leeme):
             escribir(leeme, texto_leeme)
-        listas = construir(almacen.todas())
+        almacen.enlazar_personas()
+        fichas_todas = almacen.todas()
+        _personas(almacen, fichas_todas)
+        listas = construir(fichas_todas)
         textos = {f"{nombre}.md": "\n".join([MARCA, f"# {nombre}", "", *(_linea(f, almacen.prefijo) for f in fichas), ""])
                   for nombre, fichas in listas.items()}
         for nombre, texto in textos.items():
