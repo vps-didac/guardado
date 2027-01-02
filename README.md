@@ -17,6 +17,7 @@ Claude ─────────┘                      └──────
 | `guardado/listas.py` | Genera `listas/` (solo pisa lo que generó él) |
 | `guardado/acciones.py` | Guardar: duplicados, título, imagen |
 | `guardado/kobo.py` | Importa los subrayados del Kobo y sirve la página `/kobo` |
+| `guardado/agente.py` | Ordena la bandeja solo (DeepSeek), registra y deshace |
 | `guardado/app.py` | Herramientas de Claude (`/mcp`) y API del Atajo (`/api`) |
 | `guardado/acceso.py` | Comprueba la firma de Cloudflare Access en cada petición |
 | `guardado/enlaces.py` | Título y descripción de un enlace, sin poder llegar a la red del VPS |
@@ -99,6 +100,26 @@ sin configurar nada.
 - «Busca el meme del gato de las reuniones.»
 - «Revisa la bandeja»: ordena lo apuntado sin chat (Atajo o la página `/apuntar`).
 - «Procesa lo nuevo»: completa título, tipo, etiquetas y describe las imágenes.
+
+## Agente de la bandeja
+
+Con `DEEPSEEK_API_KEY` en `secrets.env`, cada cosa que lleva 10 minutos en la bandeja
+(`AGENTE_MINUTOS` lo cambia) se manda a DeepSeek una vez. Pone título, tipo, etiquetas
+y una descripción, o pasa una frase suelta a su nota. Si duda, la deja en la bandeja.
+No borra lo que escribiste; si cambia un título apuntado a mano, deja el original
+dentro de la ficha.
+
+- **Ver qué ha hecho:** `Alijo/Registro del agente.md`.
+- **Deshacer:** «deshaz lo último del agente» a Claude. Si la ficha ha cambiado
+  después, no la toca.
+- **Qué sale del VPS:** la ficha (texto e imagen), las reglas, los tipos y los títulos
+  de las notas que crecen. DeepSeek guarda los datos en China y su política permite
+  entrenar con ellos.
+- **Apagarlo:** vacía `DEEPSEEK_API_KEY` y ejecuta `./deploy.sh`.
+
+Para activarlo: crea una clave en <https://platform.deepseek.com>, con poco saldo
+(son céntimos al mes), ponla en `secrets.env` y ejecuta `./deploy.sh`. **La primera
+vez ordena también todo lo que ya esté en la bandeja.**
 
 ## Subrayados del Kobo
 

@@ -19,7 +19,8 @@ PAGINA = """<!doctype html>
   <p><button>Guardar</button> <small>o Ctrl+Intro</small></p>
 </form>
 <p id="estado" role="status"></p>
-<p><small>Queda en la bandeja. Pide a Claude «revisa la bandeja» cuando quieras ordenarlo.
+<p><small>Queda en la bandeja. El agente la ordena en unos minutos, si está activado;
+  si no, pide a Claude «revisa la bandeja».
   <a href="/kobo">Subir subrayados del Kobo</a></small></p>
 <script>
 const formulario = document.getElementById("formulario"), texto = document.getElementById("texto"),
